@@ -67,6 +67,7 @@ import type { CustomLibraryFileRepository } from "@/features/custom-library/cust
 import {
   addCustomLibraryFileToPresentation,
   getCustomLibraryFileResourceId,
+  replaceManagedPresentationFileResource,
   removeCustomLibraryFileFromPresentation,
 } from "@/features/custom-library/custom-library-file-apply";
 import { classifySupportedFileName } from "@/features/custom-library/custom-library-file-classification";
@@ -4953,6 +4954,49 @@ export function EditorWorkspace({
     );
   }
 
+  async function replacePresentationFile(
+    fileResourceId: string,
+    expectedUrl: string,
+    record: CustomLibraryFileRecord,
+  ): Promise<boolean> {
+    const current = presentationRef.current;
+    const source = current.resources?.files?.find((file) => file.id === fileResourceId);
+    if (!source || source.representation !== "binary" || source.source.url !== expectedUrl) return false;
+    const replacement = replaceManagedPresentationFileResource(source, record);
+    if (!replacement) return false;
+    const candidate = PresentationSchema.safeParse({
+      ...current,
+      resources: {
+        ...current.resources,
+        files: current.resources?.files?.map((file) => file.id === fileResourceId ? replacement : file),
+      },
+    });
+    if (!candidate.success) return false;
+
+    commitPresentationGlobalAction(
+      {
+        kind: "file.replace",
+        labelKey: "history.element.setting",
+        labelParams: { setting: "file.replace" },
+      },
+      (latest) => {
+        const latestSource = latest.resources?.files?.find((file) => file.id === fileResourceId);
+        if (!latestSource || latestSource.representation !== "binary" || latestSource.source.url !== expectedUrl) return latest;
+        const latestReplacement = replaceManagedPresentationFileResource(latestSource, record);
+        if (!latestReplacement) return latest;
+        const parsed = PresentationSchema.safeParse({
+          ...latest,
+          resources: {
+            ...latest.resources,
+            files: latest.resources?.files?.map((file) => file.id === fileResourceId ? latestReplacement : file),
+          },
+        });
+        return parsed.success ? parsed.data : latest;
+      },
+    );
+    return true;
+  }
+
   function editPresentationTextFile(fileResourceId: string): void {
     if (fileResourceId === textEditingFileId) return;
     if (textEditingFileId !== null && textEditingDirty) return;
@@ -7773,6 +7817,7 @@ export function EditorWorkspace({
             onRemovePresentationColor={removePresentationPaletteColor}
             onRemovePresentationFont={removePresentationFont}
             onRemovePresentationFile={removePresentationFile}
+            onReplacePresentationFile={replacePresentationFile}
             onEditPresentationFile={editPresentationTextFile}
             activePresentationTextFileId={textEditingFileId}
             textEditingDirty={textEditingDirty}

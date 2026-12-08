@@ -2,9 +2,11 @@ import {
   PresentationFileResourceSchema,
   PresentationSchema,
   type Presentation,
+  type PresentationFileResource,
 } from "@web-slideshow/document-schema";
 
 import type { CustomLibraryFileRecord } from "./custom-library-file";
+import { customLibraryFileAvailabilityIdentity, presentationFileAvailabilityIdentity } from "./managed-asset-availability-path";
 
 export type CustomLibraryFileApplyResult =
   | {
@@ -111,6 +113,26 @@ export function addCustomLibraryFileToPresentation(
     presentation: parsedPresentation.data,
     fileResourceId,
   };
+}
+
+/** Build a replacement descriptor while preserving the Presentation-local ID. */
+export function replaceManagedPresentationFileResource(
+  current: PresentationFileResource,
+  replacement: CustomLibraryFileRecord,
+): PresentationFileResource | null {
+  if (current.representation !== "binary" || replacement.file.representation !== "binary") return null;
+  if (!presentationFileAvailabilityIdentity(current) || !customLibraryFileAvailabilityIdentity(replacement)) return null;
+  if (replacement.file.kind !== current.kind || replacement.file.source.contentType !== current.contentType) return null;
+
+  const parsed = PresentationFileResourceSchema.safeParse({
+    id: current.id,
+    name: replacement.file.name,
+    kind: replacement.file.kind,
+    representation: "binary",
+    contentType: replacement.file.source.contentType,
+    source: { type: "url", url: replacement.file.source.downloadUrl },
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 export function removeCustomLibraryFileFromPresentation(

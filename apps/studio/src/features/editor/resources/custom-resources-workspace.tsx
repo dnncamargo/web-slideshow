@@ -31,7 +31,7 @@ import { getCustomLibraryFileResourceId } from "@/features/custom-library/custom
 import { formatCustomLibraryFileSize } from "@/features/custom-library/custom-library-file";
 import { customLibraryFileAvailabilityIdentity, managedFontFaceAvailabilityIdentity, presentationFileAvailabilityIdentity } from "@/features/custom-library/managed-asset-availability-path";
 import { ManagedAssetAvailabilityControl } from "@/features/custom-library/managed-asset-availability-control";
-import { areFontFacesEquivalent, normalizeFontFamily } from "../font-resource-helpers";
+import { areFontFacesEquivalent, listPresentationFileResourceConsumers, normalizeFontFamily } from "../font-resource-helpers";
 import type { CustomLibraryFileRepository } from "@/features/custom-library/custom-library-file-repository";
 import { getDefaultCustomLibraryPaletteRepository } from "@/features/persistence/custom-library-palette-repository-instance";
 import { getDefaultCustomLibraryFontRepository } from "@/features/persistence/custom-library-font-repository-instance";
@@ -78,6 +78,7 @@ interface CustomResourcesWorkspaceProps {
   onRemovePresentationColor: (id: string) => void;
   onRemovePresentationFont: (id: string) => CustomLibraryFontRemoveOutcome;
   onRemovePresentationFile?: (id: string) => void;
+  onReplacePresentationFile?: (id: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean>;
   onEditPresentationFile?: (id: string) => void;
   activePresentationTextFileId?: string | null;
   textEditingDirty?: boolean;
@@ -263,6 +264,7 @@ export function CustomResourcesWorkspace({
   onRemovePresentationColor,
   onRemovePresentationFont,
   onRemovePresentationFile = () => undefined,
+  onReplacePresentationFile = async () => false,
   onEditPresentationFile = () => undefined,
   activePresentationTextFileId = null,
   textEditingDirty = false,
@@ -588,7 +590,7 @@ export function CustomResourcesWorkspace({
             <InspectorSection title={t("customResources.files")} count={presentationFiles.length} open={resourceSections.presentationFiles} onOpenChange={(open) => onResourceSectionChange("presentationFiles", open)}>
             {presentationFiles.length === 0 ? <p className={styles.status}>{t("customResources.noPresentationFiles")}</p> : null}
             <div className={styles.localFontList} data-presentation-files>
-              {presentationFiles.map((file) => <LocalPresentationFileRow key={file.id} file={file} inUse={isPresentationFileInUse(file.id)} active={activePresentationTextFileId === file.id} textEditingDirty={textEditingDirty} onEdit={onEditPresentationFile} onRemove={onRemovePresentationFile} />)}
+              {presentationFiles.map((file) => <LocalPresentationFileRow key={file.id} file={file} consumers={presentation ? listPresentationFileResourceConsumers(presentation, file.id) : []} replacementRecords={fileLoadState.kind === "ready" ? fileLoadState.records : []} onReplace={onReplacePresentationFile} inUse={isPresentationFileInUse(file.id)} active={activePresentationTextFileId === file.id} textEditingDirty={textEditingDirty} onEdit={onEditPresentationFile} onRemove={onRemovePresentationFile} />)}
             </div>
             <span className={styles.colorCount}>{t(presentationFiles.length === 1 ? "customResources.fileCountOne" : "customResources.fileCountMany", { count: presentationFiles.length })}</span>
             <button
@@ -1950,6 +1952,9 @@ function MasterFileChooser({
 
 function LocalPresentationFileRow({
   file,
+  consumers,
+  replacementRecords,
+  onReplace,
   inUse,
   active,
   textEditingDirty,
@@ -1957,6 +1962,9 @@ function LocalPresentationFileRow({
   onRemove,
 }: {
   file: PresentationFileResource;
+  consumers: readonly { id: string; type: "image" | "gallery" | "shape" | "scripted" }[];
+  replacementRecords: readonly CustomLibraryFileRecord[];
+  onReplace: (id: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean>;
   inUse: boolean;
   active: boolean;
   textEditingDirty: boolean;
@@ -1969,7 +1977,8 @@ function LocalPresentationFileRow({
     <div className={styles.resourceItemDetailsStack}>
       <strong>{file.name}</strong>
       <span className={styles.masterPaletteCount}>{t(`customLibrary.file.kind.${file.kind}`)} · {file.contentType}{inUse ? ` · ${t("customResources.inUse")}` : ""}</span>
-      {file.representation === "binary" ? <ManagedAssetAvailabilityControl pathname={presentationFileAvailabilityIdentity(file)?.storagePath ?? null} expectedStoreId={presentationFileAvailabilityIdentity(file)?.storeId ?? null} compact /> : null}
+      {consumers.length > 0 ? <small data-presentation-file-consumers>{t("managedAssetAvailability.usedBy")}: {consumers.map((consumer) => `${consumer.type} · ${consumer.id}`).join(", ")}</small> : null}
+      {file.representation === "binary" ? <ManagedAssetAvailabilityControl pathname={presentationFileAvailabilityIdentity(file)?.storagePath ?? null} expectedStoreId={presentationFileAvailabilityIdentity(file)?.storeId ?? null} compact replacement={{ file, records: replacementRecords, onReplace }} /> : null}
     </div>
     <div className={styles.resourceActionRow}>
       {file.representation === "text" ? (

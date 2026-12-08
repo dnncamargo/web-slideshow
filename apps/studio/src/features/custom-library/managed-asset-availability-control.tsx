@@ -5,6 +5,10 @@ import { Button } from "@web-slideshow/ui";
 
 import { DangerConfirmDialog } from "../app/danger-confirm-dialog";
 import { getCurrentNonAnonymousUser } from "../auth/firebase-auth";
+import type { PresentationFileResource } from "@web-slideshow/document-schema";
+import type { CustomLibraryFileRecord } from "./custom-library-file";
+import { replaceManagedPresentationFileResource } from "./custom-library-file-apply";
+import { customLibraryFileAvailabilityIdentity } from "./managed-asset-availability-path";
 import { useStudioI18n } from "../i18n/studio-i18n-context";
 import type { ManagedAssetAvailabilityState } from "../persistence/managed-asset-availability";
 import styles from "./managed-asset-availability-control.module.css";
@@ -16,6 +20,7 @@ export function ManagedAssetAvailabilityControl({
   expectedStoreId,
   compact = false,
   reconciliation,
+  replacement,
 }: {
   pathname: string | null;
   expectedStoreId?: string | null;
@@ -24,6 +29,11 @@ export function ManagedAssetAvailabilityControl({
     assetName: string;
     associations: readonly string[];
     onComplete: () => void | Promise<void>;
+  };
+  replacement?: {
+    file: PresentationFileResource;
+    records: readonly CustomLibraryFileRecord[];
+    onReplace: (fileId: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean>;
   };
 }) {
   const { t } = useStudioI18n();
@@ -37,6 +47,9 @@ export function ManagedAssetAvailabilityControl({
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [reconcileError, setReconcileError] = useState(false);
+  const [replacementId, setReplacementId] = useState("");
+  const [replacementBusy, setReplacementBusy] = useState(false);
+  const [replacementError, setReplacementError] = useState(false);
 
   useEffect(() => {
     requestRevisionRef.current += 1;
@@ -46,40 +59,89 @@ export function ManagedAssetAvailabilityControl({
     ? result
     : { pathname, sourceStoreId: expectedStoreId ?? null, state: (pathname && expectedStoreId ? "idle" : "unknown") as AvailabilityViewState, storeId: null };
 
+  async function fetchAvailability(targetPath: string, targetStoreId: string): Promise<{ state: ManagedAssetAvailabilityState; storeId: string | null }> {
+    const user = getCurrentNonAnonymousUser();
+    if (!user || user.isAnonymous) return { state: "unknown", storeId: null };
+    const response = await fetch("/api/managed-assets/availability", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await user.getIdToken()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ pathname: targetPath, expectedStoreId: targetStoreId }),
+      cache: "no-store",
+    });
+    if (!response.ok) return { state: "unknown", storeId: null };
+    const result: unknown = await response.json();
+    if (typeof result !== "object" || result === null) return { state: "unknown", storeId: null };
+    const value = result as Record<string, unknown>;
+    const state = value.state === "available" || value.state === "missing" || value.state === "unknown" ? value.state : "unknown";
+    const checkedStoreId = typeof value.storeId === "string" ? value.storeId : null;
+    return checkedStoreId?.toLowerCase() === targetStoreId.toLowerCase()
+      ? { state, storeId: checkedStoreId }
+      : { state: "unknown", storeId: null };
+  }
+
   async function checkAvailability(): Promise<void> {
     if (!pathname || !expectedStoreId || currentResult.state === "checking") return;
     const requestRevision = requestRevisionRef.current + 1;
     requestRevisionRef.current = requestRevision;
     setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null });
     try {
-      const user = getCurrentNonAnonymousUser();
-      if (!user || user.isAnonymous) throw new Error("Authentication is unavailable.");
-      const response = await fetch("/api/managed-assets/availability", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${await user.getIdToken()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ pathname, expectedStoreId }),
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Availability check failed.");
-      const result: unknown = await response.json();
-      if (typeof result !== "object" || result === null) throw new Error("Invalid availability response.");
-      const value = result as Record<string, unknown>;
-      const nextState = value.state === "available" || value.state === "missing" || value.state === "unknown"
-        ? value.state
-        : "unknown";
+      const checked = await fetchAvailability(pathname, expectedStoreId);
       if (requestRevisionRef.current !== requestRevision) return;
-      const checkedStoreId = typeof value.storeId === "string" ? value.storeId : null;
       setResult({
         pathname,
         sourceStoreId: expectedStoreId,
-        state: checkedStoreId === expectedStoreId ? nextState : "unknown",
-        storeId: checkedStoreId === expectedStoreId ? checkedStoreId : null,
+        state: checked.state,
+        storeId: checked.storeId,
       });
     } catch {
       if (requestRevisionRef.current === requestRevision) setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null });
+    }
+  }
+
+  async function replaceMissingFile(): Promise<void> {
+    if (!pathname || !expectedStoreId || state !== "missing" || !storeId || !replacement || replacementBusy) return;
+    const candidate = replacement.records.find((record) => record.id === replacementId);
+    const descriptor = candidate && replaceManagedPresentationFileResource(replacement.file, candidate);
+    const candidateIdentity = candidate ? customLibraryFileAvailabilityIdentity(candidate) : null;
+    if (!candidate || !descriptor || !candidateIdentity) return;
+
+    setReplacementBusy(true);
+    setReplacementError(false);
+    const requestRevision = requestRevisionRef.current + 1;
+    requestRevisionRef.current = requestRevision;
+    setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null });
+    try {
+      const sourceCheck = await fetchAvailability(pathname, expectedStoreId);
+      if (requestRevisionRef.current !== requestRevision) return;
+      if (sourceCheck.state !== "missing") {
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: sourceCheck.state, storeId: sourceCheck.storeId });
+        setReplacementError(true);
+        return;
+      }
+      const candidateCheck = await fetchAvailability(candidateIdentity.storagePath, candidateIdentity.storeId);
+      if (requestRevisionRef.current !== requestRevision) return;
+      if (candidateCheck.state !== "available") {
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId });
+        setReplacementError(true);
+        return;
+      }
+      const replaced = await replacement.onReplace(replacement.file.id, replacement.file.source.type === "url" ? replacement.file.source.url : "", candidate);
+      if (!replaced) {
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId });
+        setReplacementError(true);
+        return;
+      }
+      setReplacementId("");
+    } catch {
+      if (requestRevisionRef.current === requestRevision) {
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null });
+        setReplacementError(true);
+      }
+    } finally {
+      setReplacementBusy(false);
     }
   }
 
@@ -143,6 +205,22 @@ export function ManagedAssetAvailabilityControl({
           {t("managedAssetAvailability.reconcile")}
         </Button>
       ) : null}
+      {state === "missing" && storeId && storeId === expectedStoreId && replacement ? (() => {
+        const candidates = replacement.records.filter((record) => replaceManagedPresentationFileResource(replacement.file, record) !== null);
+        return candidates.length > 0 ? <span className={styles.replacement}>
+          <label>
+            <span>{t("managedAssetAvailability.replacement")}</span>
+            <select aria-label={t("managedAssetAvailability.replacement")} value={replacementId} disabled={replacementBusy} onChange={(event) => { setReplacementId(event.target.value); setReplacementError(false); }}>
+              <option value="">{t("managedAssetAvailability.chooseReplacement")}</option>
+              {candidates.map((record) => <option key={record.id} value={record.id}>{record.file.name}</option>)}
+            </select>
+          </label>
+          <Button size="compact" disabled={!replacementId || replacementBusy} onClick={() => void replaceMissingFile()}>
+            {replacementBusy ? t("managedAssetAvailability.replacing") : t("managedAssetAvailability.replace")}
+          </Button>
+        </span> : null;
+      })() : null}
+      {replacementError ? <span role="alert">{t("managedAssetAvailability.replacementFailed")}</span> : null}
       {reconcileError ? <span role="alert">{t("managedAssetAvailability.reconcileFailed")}</span> : null}
       </span>
       {reconcileOpen && reconciliation ? (

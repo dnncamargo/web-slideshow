@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getCurrentNonAnonymousUser } from "../src/features/auth/firebase-auth";
 import { ManagedAssetAvailabilityControl } from "../src/features/custom-library/managed-asset-availability-control";
+import type { CustomLibraryFileRecord } from "../src/features/custom-library/custom-library-file";
+import type { PresentationFileResource } from "@web-slideshow/document-schema";
 import { StudioI18nProvider } from "../src/features/i18n/studio-i18n-context";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -30,11 +32,12 @@ describe("ManagedAssetAvailabilityControl", () => {
     pathname: string | null,
     reconciliation?: { assetName: string; associations: readonly string[]; onComplete: () => void | Promise<void> },
     expectedStoreId: string | null = "test-store",
+    replacement?: { file: PresentationFileResource; records: readonly CustomLibraryFileRecord[]; onReplace: (fileId: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean> },
   ): HTMLDivElement {
     const container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    act(() => root?.render(<StudioI18nProvider><ManagedAssetAvailabilityControl pathname={pathname} expectedStoreId={expectedStoreId} reconciliation={reconciliation} /></StudioI18nProvider>));
+    act(() => root?.render(<StudioI18nProvider><ManagedAssetAvailabilityControl pathname={pathname} expectedStoreId={expectedStoreId} reconciliation={reconciliation} replacement={replacement} /></StudioI18nProvider>));
     return container;
   }
 
@@ -109,6 +112,101 @@ describe("ManagedAssetAvailabilityControl", () => {
     await act(async () => { buttons[1]?.click(); });
     expect(container.querySelectorAll('[data-managed-asset-availability="available"]')).toHaveLength(1);
     expect(container.querySelectorAll('[data-managed-asset-availability="missing"]')).toHaveLength(1);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["available", "unknown"] as const)("does not offer replacement when availability is %s", async (state) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state, storeId: "test-store" })));
+    const currentFile: PresentationFileResource = {
+      id: "local-image", name: "Original", kind: "image", representation: "binary", contentType: "image/png",
+      source: { type: "url", url: "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png" },
+    };
+    const container = render("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png", undefined, "test-store", {
+      file: currentFile, records: [], onReplace: vi.fn(async () => true),
+    });
+    await act(async () => { container.querySelector<HTMLButtonElement>("button")?.click(); });
+    expect(container.querySelector("select")).toBeNull();
+  });
+
+  it("rechecks the missing source and available owner-scoped replacement before preserving the local resource ID", async () => {
+    const candidate: CustomLibraryFileRecord = {
+      id: "library-record",
+      file: {
+        name: "Replacement",
+        kind: "image",
+        representation: "binary",
+        source: {
+          assetId: "223e4567-e89b-42d3-a456-426614174000",
+          storagePath: "users/owner-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+          downloadUrl: "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+          contentType: "image/png", sizeBytes: 10,
+        },
+      },
+    };
+    const currentFile: PresentationFileResource = {
+      id: "local-image", name: "Original", kind: "image", representation: "binary", contentType: "image/png",
+      source: { type: "url", url: "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png" },
+    };
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ state: "missing", storeId: "test-store" }))
+      .mockResolvedValueOnce(Response.json({ state: "missing", storeId: "test-store" }))
+      .mockResolvedValueOnce(Response.json({ state: "available", storeId: "test-store" }));
+    vi.stubGlobal("fetch", request);
+    const onReplace = vi.fn(async () => true);
+    const container = render("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png", undefined, "test-store", {
+      file: currentFile, records: [candidate], onReplace,
+    });
+    await act(async () => { container.querySelector<HTMLButtonElement>("button")?.click(); });
+    const select = container.querySelector<HTMLSelectElement>("select");
+    if (!select) throw new Error("replacement selector missing after confirmed missing");
+    await act(async () => {
+      select.value = candidate.id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const replaceButton = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Replace in draft"));
+    await act(async () => { replaceButton?.click(); });
+
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String((request.mock.calls[1]?.[1] as RequestInit).body))).toEqual({ pathname: "users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png", expectedStoreId: "test-store" });
+    expect(JSON.parse(String((request.mock.calls[2]?.[1] as RequestInit).body))).toEqual({ pathname: candidate.file.source.storagePath, expectedStoreId: "test-store" });
+    expect(onReplace).toHaveBeenCalledWith(currentFile.id, "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png", candidate);
+  });
+
+  it("cancels replacement when a previously missing source is available on the fresh check", async () => {
+    const candidate: CustomLibraryFileRecord = {
+      id: "library-record",
+      file: { name: "Replacement", kind: "image", representation: "binary", source: {
+        assetId: "223e4567-e89b-42d3-a456-426614174000",
+        storagePath: "users/owner-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        downloadUrl: "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        contentType: "image/png", sizeBytes: 10,
+      } },
+    };
+    const sourceUrl = "https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png";
+    const currentFile: PresentationFileResource = {
+      id: "local-image", name: "Original", kind: "image", representation: "binary", contentType: "image/png",
+      source: { type: "url", url: sourceUrl },
+    };
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ state: "missing", storeId: "test-store" }))
+      .mockResolvedValueOnce(Response.json({ state: "available", storeId: "test-store" }));
+    vi.stubGlobal("fetch", request);
+    const onReplace = vi.fn(async () => true);
+    const container = render("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.png", undefined, "test-store", {
+      file: currentFile, records: [candidate], onReplace,
+    });
+    await act(async () => { container.querySelector<HTMLButtonElement>("button")?.click(); });
+    const select = container.querySelector<HTMLSelectElement>("select");
+    if (!select) throw new Error("replacement selector missing after confirmed missing");
+    await act(async () => {
+      select.value = candidate.id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const replaceButton = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Replace in draft"));
+    await act(async () => { replaceButton?.click(); });
+
+    expect(onReplace).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-managed-asset-availability="available"]')).not.toBeNull();
     expect(request).toHaveBeenCalledTimes(2);
   });
 
