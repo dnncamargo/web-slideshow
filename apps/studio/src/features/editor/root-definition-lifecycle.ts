@@ -17,6 +17,7 @@ export type RootDefinitionLifecycleFailure =
   | "invalid-name"
   | "referenced"
   | "incompatible"
+  | "explicit-association-change"
   | "container-not-found"
   | "not-container"
   | "in-use"
@@ -284,6 +285,9 @@ export function setSlideRootDefinition(
   }
   if (slide.rootDefinitionId === rootDefinitionId) {
     return { ok: false, reason: "no-op" };
+  }
+  if (slide.rootDefinitionId !== undefined && rootDefinitionId !== undefined) {
+    return { ok: false, reason: "explicit-association-change" };
   }
 
   const slides = presentation.slides.map((candidate) => {

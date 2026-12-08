@@ -8217,7 +8217,7 @@ export function EditorWorkspace({
                         <span>{t("inspector.rootDefinition")}</span>
                         <select
                           data-slide-root-definition
-                          disabled={slideRootDefinitionAssignmentBlocker !== null}
+                          disabled={slideRootDefinitionAssignmentBlocker === "ordinary-content"}
                           value={selectedSlide.rootDefinitionId ?? ""}
                           onChange={(event) => changeSlideRootDefinition(event.target.value)}
                         >
@@ -8233,8 +8233,9 @@ export function EditorWorkspace({
                           ))}
                         </select>
                         {slideRootDefinitionAssignmentBlocker === "ordinary-content" ? <span className={styles.status}>{t("inspector.rootDefinitionOrdinaryContent")}</span> : null}
-                        {slideRootDefinitionAssignmentBlocker === "local-root-content" ? <span className={styles.status}>{t("inspector.rootDefinitionIncompatible")}</span> : null}
+                        {slideRootDefinitionAssignmentBlocker === "local-root-content" ? <span className={styles.status}>{t("inspector.rootDefinitionLocalContent")}</span> : null}
                         {slideRootDefinitionError === "incompatible" ? <span className={styles.status} role="alert">{t("inspector.rootDefinitionIncompatible")}</span> : null}
+                        {slideRootDefinitionError === "explicit-association-change" ? <span className={styles.status} role="alert">{t("inspector.rootDefinitionExplicitAssociationChange")}</span> : null}
                         {slideRootDefinitionError === "root-not-found" ? <span className={styles.status} role="alert">{t("inspector.rootDefinitionUnavailable")}</span> : null}
                       </label>
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   PresentationSchema,
+  materializeSlide,
   type Presentation,
 } from "@web-slideshow/document-schema";
 import {
@@ -105,6 +106,38 @@ function buildLargePresentation(byteTarget: number): Presentation {
 }
 
 describe("presentation persistence helpers", () => {
+  it("preserves distinct Root Definition identities through parsing, materialization, and persistence", () => {
+    const source = PresentationSchema.parse({
+      schemaVersion: 1,
+      id: "distinct-root-identities",
+      title: "Distinct roots",
+      slides: [
+        { id: "slide-a", elements: [], rootDefinitionId: "root-a" },
+        { id: "slide-b", elements: [], rootDefinitionId: "root-b" },
+      ],
+      rootDefinitions: ["root-a", "root-b"].map((id) => ({
+        id,
+        name: id,
+        root: {
+          id: `${id}-container`,
+          type: "container",
+          hidden: false,
+          children: [{ id: `${id}-text`, type: "text", hidden: false, variant: "body", content: "Same structure" }],
+        },
+      })),
+    });
+    const parsed = PresentationSchema.parse(JSON.parse(JSON.stringify(source)) as unknown);
+    const recovered = parsePersistedPresentation({
+      presentationJson: JSON.stringify(makeFirestoreSafePresentation(parsed)),
+    });
+
+    expect(parsed.slides.map((slide) => slide.rootDefinitionId)).toEqual(["root-a", "root-b"]);
+    expect(materializeSlide(parsed, parsed.slides[0]!).slide.elements[0]?.id).toBe("root-a-container");
+    expect(materializeSlide(parsed, parsed.slides[1]!).slide.elements[0]?.id).toBe("root-b-container");
+    expect(recovered.slides.map((slide) => slide.rootDefinitionId)).toEqual(["root-a", "root-b"]);
+    expect(recovered.rootDefinitions?.map((definition) => definition.id)).toEqual(["root-a", "root-b"]);
+  });
+
   it("preserves referential Root Definitions through the draft persistence boundary", () => {
     const source = rootDefinitionPresentation();
     expect(() => assertValidPresentationForPersistence(source)).not.toThrow();
