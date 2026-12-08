@@ -18,6 +18,7 @@ import {
   deleteRootDefinition,
   getSlideRootDefinitionAssignmentBlocker,
   renameRootDefinition,
+  resolveEffectiveRootDefinitionId,
   setRootDefinitionLocalChildTarget,
   setSlideRootDefinition,
 } from "../src/features/editor/root-definition-lifecycle";
@@ -426,6 +427,22 @@ describe("Root Definition lifecycle operations", () => {
     expect(source).toEqual(before);
   });
 
+  it("keeps an inherited default implicit while allowing a valid explicit association", () => {
+    const source = presentation({
+      rootDefinitions: [definition("root-a"), definition("root-b")],
+      defaultRootDefinitionId: "root-a",
+    });
+    const slide = source.slides[0]!;
+    expect(slide).not.toHaveProperty("rootDefinitionId");
+    expect(resolveEffectiveRootDefinitionId(source, slide)).toBe("root-a");
+
+    const result = setSlideRootDefinition(source, slide.id, "root-b");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.presentation.slides[0]?.rootDefinitionId).toBe("root-b");
+    expect(source.slides[0]).not.toHaveProperty("rootDefinitionId");
+  });
+
   it("classifies Root association safety from persisted Slide content", () => {
     const root = targetedDefinition("root-a", "receiver");
     const empty = presentation({ rootDefinitions: [root] });
@@ -478,17 +495,19 @@ describe("Root Definition lifecycle operations", () => {
     expect(source).toEqual(before);
   });
 
-  it("switches compatible local children and blocks incompatible targets", () => {
+  it("rejects replacing an explicit Root association even when local targets are compatible", () => {
+    const rootA = targetedDefinition("root-a", "shared-target");
+    const rootB = { ...rootA, id: "root-b", name: "root-b" };
+    expect(rootB.root).toEqual(rootA.root);
     const source = presentation({
-      rootDefinitions: [targetedDefinition("root-a", "shared-target"), targetedDefinition("root-b", "shared-target"), targetedDefinition("root-c", "other-target")],
+      rootDefinitions: [rootA, rootB, targetedDefinition("root-c", "other-target")],
       slides: [{ id: "slide-1", title: "", summary: "", speakerNotes: "", rootDefinitionId: "root-a", elements: [], localRootChildren: [{ targetContainerId: "shared-target", children: [{ id: "local-text", type: "text", hidden: false, variant: "body", content: "Local" }] }] }],
     });
+    const before = structuredClone(source);
     const switched = setSlideRootDefinition(source, "slide-1", "root-b");
-    expect(switched.ok).toBe(true);
-    if (!switched.ok) return;
-    expect(switched.presentation.slides[0]?.rootDefinitionId).toBe("root-b");
-    expect(switched.presentation.slides[0]?.localRootChildren).toEqual(source.slides[0]?.localRootChildren);
-    expect(setSlideRootDefinition(source, "slide-1", "root-c")).toEqual({ ok: false, reason: "incompatible" });
+    expect(switched).toEqual({ ok: false, reason: "explicit-association-change" });
+    expect(source).toEqual(before);
+    expect(setSlideRootDefinition(source, "slide-1", "root-c")).toEqual({ ok: false, reason: "explicit-association-change" });
     expect(source.slides[0]?.rootDefinitionId).toBe("root-a");
   });
 

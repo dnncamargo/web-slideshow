@@ -152,27 +152,41 @@ describe("SM6E1F Slide Root association", () => {
     expect(saved.at(-1)?.rootDefinitions).toEqual(initial.rootDefinitions);
   });
 
-  it("switches, unlinks, and restores the Slide association with Undo/Redo", async () => {
+  it("rejects direct replacement and restores a Slide association with Undo/Redo", async () => {
     const initial = presentation();
     const saved: Presentation[] = [];
     await mount(initial, saved);
     await selectRoot("root-a");
     await selectRoot("root-b");
-    expect(container.querySelector('[data-presentation-id="root-b-text"]')).not.toBeNull();
+    expect(container.querySelector<HTMLSelectElement>("[data-slide-root-definition]")?.value).toBe("root-a");
+    expect(container.querySelector('[data-presentation-id="root-a-text"]')).not.toBeNull();
+    expect(container.textContent).toContain("explicit Root Definition association cannot be directly replaced");
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+    expect(container.querySelector('[data-presentation-id="root-a-text"]')).toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true })));
+    expect(container.querySelector('[data-presentation-id="root-a-text"]')).not.toBeNull();
+    await selectRoot("");
+    expect(container.querySelector('[data-presentation-id="root-a-text"]')).toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
     expect(container.querySelector('[data-presentation-id="root-a-text"]')).not.toBeNull();
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true })));
-    expect(container.querySelector('[data-presentation-id="root-b-text"]')).not.toBeNull();
-    await selectRoot("");
-    expect(container.querySelector('[data-presentation-id="root-b-text"]')).toBeNull();
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
-    expect(container.querySelector('[data-presentation-id="root-b-text"]')).not.toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true })));
     expect(container.querySelector<HTMLSelectElement>('[data-slide-root-definition]')?.value).toBe("");
     await save();
     expect(saved.at(-1)?.slides[0]).toMatchObject({ elements: [] });
     expect(saved.at(-1)?.slides[0]).not.toHaveProperty("rootDefinitionId");
     expect(initial.slides[0]?.elements).toEqual([]);
+  });
+
+  it("does not create a History action when an explicit Root association replacement is rejected", async () => {
+    const initial = PresentationSchema.parse({
+      ...presentation(),
+      slides: [{ id: "slide-1", title: "Slide 1", elements: [], rootDefinitionId: "root-a" }],
+    });
+    await mount(initial);
+    await selectRoot("root-b");
+    expect(container.querySelector<HTMLSelectElement>("[data-slide-root-definition]")?.value).toBe("root-a");
+    await openHistory();
+    expect(container.querySelectorAll("[class*='historyEntry']")).toHaveLength(0);
   });
 
   it("does not expose Slide association controls in Root mode and keeps referenced deletion blocked", async () => {
@@ -202,13 +216,17 @@ describe("SM6E1F Slide Root association", () => {
     expect(saved).toHaveLength(0);
   });
 
-  it("keeps a Root-backed Slide locked while local content exists and re-enables after pruning it", async () => {
+  it("rejects a Root replacement while preserving local content, then re-enables after pruning", async () => {
     const saved: Presentation[] = [];
     await mount(localContentPresentation(), saved);
     const select = container.querySelector<HTMLSelectElement>('[data-slide-root-definition]');
     expect(select?.value).toBe("root-a");
-    expect(select?.disabled).toBe(true);
+    expect(select?.disabled).toBe(false);
     expect(container.textContent).toContain("local root content");
+    await selectRoot("root-b");
+    expect(container.querySelector<HTMLSelectElement>('[data-slide-root-definition]')?.value).toBe("root-a");
+    expect(container.querySelector('[data-presentation-id="local-text"]')).not.toBeNull();
+    expect(saved).toHaveLength(0);
 
     const localText = container.querySelector<HTMLElement>('[data-presentation-id="local-text"]');
     if (!localText) throw new Error("expected local content");
