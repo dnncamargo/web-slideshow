@@ -1280,6 +1280,68 @@ describe("shared Interaction control in inspectors", () => {
     expect(updated.style ?? {}).not.toHaveProperty("shadow");
   });
 
+  it("keeps image unit and value unchanged when no dimensional reference is available", async () => {
+    const initial = imageElement({ layout: { width: "50%" } });
+    let updated = initial;
+    await act(async () => root.render(
+      <StudioI18nProvider>
+        <ImageInspector
+          element={initial}
+          onUpdate={(update) => { const next = update(updated); if (next.type === "image") updated = next; }}
+          preserveImageProportion={false}
+          onPreserveImageProportionChange={() => {}}
+          focalEditing={false}
+          onFocalEditingChange={() => {}}
+        />
+      </StudioI18nProvider>,
+    ));
+
+    const unit = container.querySelector<HTMLSelectElement>("#image-width-unit")!;
+    await act(async () => changeSelect(unit, "px"));
+
+    expect(unit.value).toBe("%");
+    expect(container.querySelector<HTMLElement>("[role=status]")?.textContent).toContain("valid size reference");
+    expect(updated.layout?.width).toBe("50%");
+  });
+
+  it("materializes an image's rendered size when an unset dimension changes unit", async () => {
+    const initial = imageElement();
+    let updated = initial;
+    await act(async () => root.render(
+      <StudioI18nProvider>
+        <ImageInspector
+          element={initial}
+          onUpdate={(update) => { const next = update(updated); if (next.type === "image") updated = next; }}
+          getImageDimensionGeometry={() => ({ referencePx: 800, currentPx: 400 })}
+          preserveImageProportion={false}
+          onPreserveImageProportionChange={() => {}}
+          focalEditing={false}
+          onFocalEditingChange={() => {}}
+        />
+      </StudioI18nProvider>,
+    ));
+
+    const unit = container.querySelector<HTMLSelectElement>("#image-width-unit")!;
+    await act(async () => changeSelect(unit, "px"));
+
+    expect(unit.value).toBe("px");
+    await act(async () => root.render(
+      <StudioI18nProvider>
+        <ImageInspector
+          element={updated}
+          onUpdate={(update) => { const next = update(updated); if (next.type === "image") updated = next; }}
+          getImageDimensionGeometry={() => ({ referencePx: 800, currentPx: 400 })}
+          preserveImageProportion={false}
+          onPreserveImageProportionChange={() => {}}
+          focalEditing={false}
+          onFocalEditingChange={() => {}}
+        />
+      </StudioI18nProvider>,
+    ));
+    expect(container.querySelector<HTMLInputElement>("#image-width")?.value).toBe("400");
+    expect(updated.layout?.width).toBe(400);
+  });
+
   it("ImageInspector writes and resets Background members independently", async () => {
     const initial = imageElement({
       style: {

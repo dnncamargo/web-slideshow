@@ -1,9 +1,7 @@
 import type { ImageElement } from "@web-slideshow/document-schema";
 
 import {
-  convertAuthoringLength,
   parseAuthoringLength,
-  serializeAuthoringLength,
   type AuthoringLengthUnit,
 } from "@web-slideshow/theme/element-style-defaults";
 
@@ -16,6 +14,7 @@ import { InspectorSection } from "../inspector-section";
 import type { ElementLayout } from "@web-slideshow/document-schema";
 
 import { EffectiveLengthInput } from "./effective-length-input";
+import { convertImageDimension, type ImageDimensionAxis, type ImageDimensionGeometry } from "./image-size-conversion";
 
 interface ImageSizeSectionProps {
   element: ImageElement;
@@ -23,6 +22,8 @@ interface ImageSizeSectionProps {
   onUpdateLayout: (update: (layout: ElementLayout | undefined) => ElementLayout | undefined) => void;
 
   preserveImageProportion: boolean;
+
+  getDimensionGeometry?: (axis: ImageDimensionAxis) => ImageDimensionGeometry | undefined;
 
   onPreserveImageProportionChange: (value: boolean) => void;
 }
@@ -46,6 +47,7 @@ export function ImageSizeSection({
   element,
   onUpdateLayout,
   preserveImageProportion,
+  getDimensionGeometry = () => undefined,
   onPreserveImageProportionChange,
 }: ImageSizeSectionProps) {
   const { t } = useStudioI18n();
@@ -83,6 +85,14 @@ export function ImageSizeSection({
             preferredUnit={widthUnit}
             units={["%", "px"]}
             stepByUnit={{ "%": "1", px: "1" }}
+            convertValue={(value, targetUnit) => convertImageDimension(value, targetUnit, getDimensionGeometry("width")?.referencePx)}
+            convertUndefinedValue={(targetUnit) => {
+              const geometry = getDimensionGeometry("width");
+              return geometry?.currentPx === undefined
+                ? undefined
+                : convertImageDimension(geometry.currentPx, targetUnit, geometry.referencePx);
+            }}
+            conversionUnavailableMessage={t("image.dimensionConversionUnavailable")}
             onChange={(width) => {
               onUpdateLayout((currentLayout) => ({
                 ...currentLayout,
@@ -109,6 +119,14 @@ export function ImageSizeSection({
             preferredUnit={heightUnit}
             units={["%", "px"]}
             stepByUnit={{ "%": "1", px: "1" }}
+            convertValue={(value, targetUnit) => convertImageDimension(value, targetUnit, getDimensionGeometry("height")?.referencePx)}
+            convertUndefinedValue={(targetUnit) => {
+              const geometry = getDimensionGeometry("height");
+              return geometry?.currentPx === undefined
+                ? undefined
+                : convertImageDimension(geometry.currentPx, targetUnit, geometry.referencePx);
+            }}
+            conversionUnavailableMessage={t("image.dimensionConversionUnavailable")}
             onChange={(height) => {
               onUpdateLayout((currentLayout) => ({
                 ...currentLayout,

@@ -767,6 +767,156 @@ describe("EditorWorkspace history integration", () => {
     expect(unit.value).toBe("rem");
   });
 
+  it("converts image width against the slide and restores the complete edit with Undo and Redo", async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    const source = presentation();
+    const imageSlide = source.slides[0]!;
+    const image = imageSlide.elements[0]!;
+    const imagePresentation = PresentationSchema.parse({
+      ...source,
+      slides: [{
+        ...imageSlide,
+        elements: [{ ...image, layout: { position: "absolute", width: "50%" } }],
+      }, ...source.slides.slice(1)],
+    });
+    await act(async () => root.render(<StudioI18nProvider><EditorWorkspace initialPresentation={imagePresentation} /></StudioI18nProvider>));
+
+    const imageCanvas = container.querySelector<HTMLElement>('[data-presentation-id="image-1"]')!;
+    await act(async () => imageCanvas.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    const reference = container.querySelector<HTMLElement>(".presentation-slide")!;
+    Object.defineProperty(reference, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(reference, "clientHeight", { configurable: true, value: 450 });
+    reference.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 450, width: 800, height: 450,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+    const width = container.querySelector<HTMLInputElement>("#image-width")!;
+    const unit = container.querySelector<HTMLSelectElement>("#image-width-unit")!;
+    await act(async () => changeSelect(unit, "px"));
+    expect(width.value).toBe("400");
+    expect(unit.value).toBe("px");
+    expect(container.querySelector<HTMLElement>('[data-presentation-id="image-1"]')?.getAttribute("style")).toContain("width:400px");
+
+    await act(async () => window.dispatchEvent(key("z", { ctrlKey: true })));
+    expect(width.value).toBe("50");
+    expect(unit.value).toBe("%");
+    expect(container.querySelector<HTMLElement>('[data-presentation-id="image-1"]')?.getAttribute("style")).toContain("width:50%");
+
+    await act(async () => window.dispatchEvent(key("z", { ctrlKey: true, shiftKey: true })));
+    expect(width.value).toBe("400");
+    expect(unit.value).toBe("px");
+    expect(container.querySelector<HTMLElement>('[data-presentation-id="image-1"]')?.getAttribute("style")).toContain("width:400px");
+  });
+
+  it("uses nested container dimensions and flow versus absolute CSS references for both image axes", async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    const nested = PresentationSchema.parse({
+      schemaVersion: 1,
+      id: "nested-image-dimensions",
+      title: "Nested image dimensions",
+      slides: [{
+        id: "slide-1",
+        title: "Slide 1",
+        elements: [{
+          type: "container",
+          id: "nested-container",
+          hidden: false,
+          layout: { width: 600, height: 300, padding: 20 },
+          children: [
+            { type: "image", id: "flow-image", hidden: false, src: "/image.png", alt: "Flow", layout: { width: "50%", height: "50%" } },
+            { type: "image", id: "absolute-image", hidden: false, src: "/image.png", alt: "Absolute", layout: { position: "absolute", top: 0, left: 0, width: "50%", height: "50%" } },
+          ],
+        }],
+      }],
+    });
+    await act(async () => root.render(<StudioI18nProvider><EditorWorkspace initialPresentation={nested} /></StudioI18nProvider>));
+
+    for (const scenario of [
+      { id: "flow-image", width: "280", height: "130" },
+      { id: "absolute-image", width: "300", height: "150" },
+    ]) {
+      const setReferenceBox = () => {
+        const reference = container.querySelector<HTMLElement>('[data-presentation-id="nested-container"]')!;
+        Object.defineProperty(reference, "clientWidth", { configurable: true, value: 600 });
+        Object.defineProperty(reference, "clientHeight", { configurable: true, value: 300 });
+        reference.getBoundingClientRect = () => ({
+          x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 300, width: 600, height: 300,
+          toJSON: () => ({}),
+        }) as DOMRect;
+      };
+      const target = container.querySelector<HTMLElement>(`[data-presentation-id="${scenario.id}"]`)!;
+      await act(async () => target.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+      setReferenceBox();
+
+      const width = container.querySelector<HTMLInputElement>("#image-width")!;
+      const height = container.querySelector<HTMLInputElement>("#image-height")!;
+      await act(async () => changeSelect(container.querySelector<HTMLSelectElement>("#image-width-unit")!, "px"));
+      expect(width.value).toBe(scenario.width);
+      setReferenceBox();
+      await act(async () => changeSelect(container.querySelector<HTMLSelectElement>("#image-height-unit")!, "px"));
+      expect(height.value).toBe(scenario.height);
+      expect(container.querySelector<HTMLElement>(`[data-presentation-id="${scenario.id}"]`)?.getAttribute("style"))
+        .toContain(`width:${scenario.width}px`);
+      expect(container.querySelector<HTMLElement>(`[data-presentation-id="${scenario.id}"]`)?.getAttribute("style"))
+        .toContain(`height:${scenario.height}px`);
+      setReferenceBox();
+      await act(async () => changeSelect(container.querySelector<HTMLSelectElement>("#image-width-unit")!, "%"));
+      expect(width.value).toBe("50");
+      setReferenceBox();
+      await act(async () => changeSelect(container.querySelector<HTMLSelectElement>("#image-height-unit")!, "%"));
+      expect(height.value).toBe("50");
+      expect(container.querySelector<HTMLElement>(`[data-presentation-id="${scenario.id}"]`)?.getAttribute("style"))
+        .toContain("width:50%");
+      expect(container.querySelector<HTMLElement>(`[data-presentation-id="${scenario.id}"]`)?.getAttribute("style"))
+        .toContain("height:50%");
+    }
+  });
+
+  it("keeps width conversion available when a nested container has no defined height", async () => {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    const presentationWithoutHeight = PresentationSchema.parse({
+      schemaVersion: 1,
+      id: "image-without-height-reference",
+      title: "Image without height reference",
+      slides: [{
+        id: "slide-1",
+        title: "Slide 1",
+        elements: [{
+          type: "container",
+          id: "auto-height-container",
+          hidden: false,
+          layout: { width: 600 },
+          children: [{ type: "image", id: "image-1", hidden: false, src: "/image.png", alt: "Image", layout: { width: "50%", height: "50%" } }],
+        }],
+      }],
+    });
+    await act(async () => root.render(<StudioI18nProvider><EditorWorkspace initialPresentation={presentationWithoutHeight} /></StudioI18nProvider>));
+    await act(async () => container.querySelector<HTMLElement>('[data-presentation-id="image-1"]')!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+
+    const setReferenceBox = () => {
+      const reference = container.querySelector<HTMLElement>('[data-presentation-id="auto-height-container"]')!;
+      Object.defineProperty(reference, "clientWidth", { configurable: true, value: 600 });
+      Object.defineProperty(reference, "clientHeight", { configurable: true, value: 0 });
+      reference.getBoundingClientRect = () => ({
+        x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 0, width: 600, height: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    };
+    setReferenceBox();
+    await act(async () => changeSelect(container.querySelector<HTMLSelectElement>("#image-width-unit")!, "px"));
+    expect(container.querySelector<HTMLInputElement>("#image-width")?.value).toBe("300");
+
+    setReferenceBox();
+    const heightUnit = container.querySelector<HTMLSelectElement>("#image-height-unit")!;
+    await act(async () => changeSelect(heightUnit, "px"));
+    expect(heightUnit.value).toBe("%");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("valid size reference");
+  });
+
   it("leaves native RichText Undo shortcuts untouched", async () => {
     await act(async () => root.unmount());
     root = createRoot(container);

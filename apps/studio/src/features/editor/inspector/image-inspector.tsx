@@ -18,6 +18,7 @@ import { CanonicalImageAppearanceSection } from "./sections/canonical-image-appe
 import { CanonicalImageEffectsSection } from "./sections/canonical-image-effects-section";
 import { ImageCropControl, ImageFocalPointControl } from "./sections/image-crop-control";
 import { ElementSpacingSection } from "./sections/element-spacing-section";
+import type { ImageDimensionAxis, ImageDimensionGeometry } from "./sections/image-size-conversion";
 import { useAuthoringHistory } from "../authoring-history-context";
 
 type ImageElement = Extract<PresentationElement, { type: "image" }>;
@@ -37,6 +38,7 @@ export function ImageInspector({
   cropEditing = false,
   onCropEditingChange = () => {},
   presentationFiles = [],
+  getImageDimensionGeometry,
 }: TypedInspectorProps<ImageElement> & {
   preserveImageProportion: boolean;
   onPreserveImageProportionChange: (value: boolean) => void;
@@ -45,6 +47,7 @@ export function ImageInspector({
   cropEditing?: boolean;
   onCropEditingChange?: (editing: boolean) => void;
   presentationFiles?: readonly PresentationFileResource[];
+  getImageDimensionGeometry?: (axis: ImageDimensionAxis) => ImageDimensionGeometry | undefined;
 }) {
   const { t } = useStudioI18n();
   const authoringHistory = useAuthoringHistory();
@@ -219,6 +222,7 @@ export function ImageInspector({
            );
          }}
          preserveImageProportion={preserveImageProportion}
+         getDimensionGeometry={getImageDimensionGeometry}
          onPreserveImageProportionChange={onPreserveImageProportionChange}
        />
 

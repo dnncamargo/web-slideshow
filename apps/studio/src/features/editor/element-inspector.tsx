@@ -41,6 +41,7 @@ import { ElementInteractionSection } from "./inspector/sections/element-interact
 import { shouldShowElementPositioning } from "./inspector/sections/element-positioning-helpers";
 import type { TableStructuralSelection } from "./table-tree-helpers";
 import { inspectTargetLinkedStyle } from "./inspector/linked-style-inspector";
+import type { ImageDimensionAxis, ImageDimensionGeometry } from "./inspector/sections/image-size-conversion";
 
 interface ElementInspectorProps {
   element: PresentationElement;
@@ -90,6 +91,8 @@ interface ElementInspectorProps {
   onCropEditingImageIdChange?: (id: string | null) => void;
 
   parent: ContainerElement | null;
+
+  getImageDimensionGeometry?: (axis: ImageDimensionAxis) => ImageDimensionGeometry | undefined;
 
   ancestorContainers?: readonly ContainerElement[];
 
@@ -181,6 +184,7 @@ function ElementTypeInspector({
   scriptedSourceEditorActive,
   scriptedSourceEditorDirty,
   shapeSourceEditorActive,
+  getImageDimensionGeometry,
 }: ElementTypeInspectorProps) {
   switch (element.type) {
     case "container":
@@ -230,6 +234,7 @@ function ElementTypeInspector({
           element={element}
           onUpdate={onUpdate}
           presentationFiles={presentation?.resources?.files ?? []}
+          getImageDimensionGeometry={getImageDimensionGeometry}
           preserveImageProportion={preserveImageProportion}
           onPreserveImageProportionChange={onPreserveImageProportionChange}
           focalEditing={focalEditing ?? focalEditingImageId === element.id}
@@ -359,6 +364,7 @@ export function ElementInspector({
   cropEditingImageId = null,
   onCropEditingImageIdChange = () => {},
   parent,
+  getImageDimensionGeometry,
   ancestorContainers,
   layerControls,
   topicsAuthoringControls,
@@ -454,6 +460,7 @@ export function ElementInspector({
         cropEditingImageId={cropEditingImageId}
         onCropEditingImageIdChange={onCropEditingImageIdChange}
         parent={parent}
+        getImageDimensionGeometry={getImageDimensionGeometry}
         ancestorContainers={ancestorContainers}
         layerControls={layerControls}
         unsupportedElementHint={t("inspector.unsupportedElementHint")}
