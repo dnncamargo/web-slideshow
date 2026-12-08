@@ -1006,6 +1006,7 @@ const englishMessages = {
     "Main-axis alignment is controlled by Distribution.",
   
   "image.sourceHint": "Image path or source.",
+  "image.dimensionConversionUnavailable": "Unit conversion needs a valid size reference for this container.",
   "image.sourceMode": "Source mode",
   "image.directSource": "Direct URL",
   "image.alternativeText": "Alternative text",
@@ -2558,6 +2559,7 @@ const portugueseMessages = {
     "O alinhamento do eixo principal é controlado pela Distribuição.",
 
   "image.sourceHint": "Caminho ou origem da imagem.",
+  "image.dimensionConversionUnavailable": "A conversão precisa de uma dimensão de referência válida para este container.",
   "image.sourceMode": "Modo da origem",
   "image.directSource": "URL direta",
   "image.alternativeText": "Texto alternativo",

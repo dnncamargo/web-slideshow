@@ -155,6 +155,7 @@ import {
   type CropCanvasOperation,
 } from "./crop-canvas-geometry";
 import { getEffectiveImageCrop } from "./inspector/sections/image-crop-helpers";
+import type { ImageDimensionAxis, ImageDimensionGeometry } from "./inspector/sections/image-size-conversion";
 import {
   buildCanvasSnapCandidates,
   resolveCanvasAxisSnap,
@@ -3222,6 +3223,95 @@ export function EditorWorkspace({
       top: bounds.top,
       width: bounds.width,
       height: bounds.height,
+    };
+  }
+
+  function hasDefiniteContainerHeight(
+    container: Extract<PresentationElement, { type: "container" }>,
+    visited = new Set<string>(),
+  ): boolean {
+    if (visited.has(container.id)) return false;
+    visited.add(container.id);
+
+    const layout = container.layout;
+    const parsedHeight = layout?.height === undefined
+      ? undefined
+      : parseAuthoringLength(layout.height);
+    const heightIsStretchedByOffsets =
+      layout?.position === "absolute" &&
+      layout.top !== undefined &&
+      layout.bottom !== undefined;
+
+    if (parsedHeight === undefined && !heightIsStretchedByOffsets) return false;
+    if (parsedHeight !== undefined && parsedHeight.unit !== "%") return true;
+
+    const position = findElementSiblingPosition(
+      selectedElementAuthoringElements ?? [],
+      container.id,
+    );
+    if (!position || position.parentRef.kind === "slide") return true;
+    if (position.parentRef.kind !== "container") return false;
+
+    const parent = findElementById(
+      selectedElementAuthoringElements ?? [],
+      position.parentRef.id,
+    );
+    return parent?.type === "container"
+      ? hasDefiniteContainerHeight(parent, visited)
+      : false;
+  }
+
+  function getSelectedImageDimensionGeometry(
+    axis: ImageDimensionAxis,
+  ): ImageDimensionGeometry | undefined {
+    if (selectedDocumentElement?.type !== "image" || !selectedSlide) return undefined;
+    const canvas = slideCanvasRef.current;
+    if (!canvas) return undefined;
+
+    const target = findCanvasElementById(canvas, selectedDocumentElement.id);
+    const layoutParent = getCanvasLayoutParent(canvas, selectedDocumentElement.id);
+    if (!target || !layoutParent) return undefined;
+
+    if (axis === "height") {
+      const parentRef = selectedElementPosition?.parentRef;
+      if (!parentRef) return undefined;
+      if (parentRef.kind === "container") {
+        const parent = findElementById(
+          selectedElementAuthoringElements ?? [],
+          parentRef.id,
+        );
+        if (parent?.type !== "container" || !hasDefiniteContainerHeight(parent)) {
+          return undefined;
+        }
+      } else if (parentRef.kind !== "slide") {
+        return undefined;
+      }
+    }
+
+    const parentBounds = getCanvasBounds(layoutParent);
+    const logicalWidth = layoutParent.clientWidth || parentBounds.width;
+    const logicalHeight = layoutParent.clientHeight || parentBounds.height;
+    if (axis === "width" ? logicalWidth <= 0 : logicalHeight <= 0) return undefined;
+    const scaleX = logicalWidth > 0 ? parentBounds.width / logicalWidth || 1 : 1;
+    const scaleY = logicalHeight > 0 ? parentBounds.height / logicalHeight || 1 : 1;
+    const geometry = getContainerCanvasResizeGeometryForTarget(
+      target,
+      layoutParent,
+      parentBounds,
+      scaleX,
+      scaleY,
+      selectedDocumentElement.layout?.position === "absolute",
+    );
+    const referencePx = axis === "width"
+      ? geometry.parentWidthPx
+      : geometry.parentHeightPx;
+    const currentPx = axis === "width"
+      ? geometry.initialWidthPx
+      : geometry.initialHeightPx;
+    if (!Number.isFinite(referencePx) || referencePx <= 0) return undefined;
+    return {
+      referencePx,
+      ...(Number.isFinite(currentPx) && currentPx > 0 ? { currentPx } : {}),
     };
   }
 
@@ -8048,6 +8138,7 @@ export function EditorWorkspace({
                           onAttachLinkedTargetStyle={attachSelectedLinkedTargetStyle}
                           onDetachLinkedTargetStyle={detachSelectedLinkedTargetStyle}
                           parent={selectedElementParent}
+                          getImageDimensionGeometry={getSelectedImageDimensionGeometry}
                           ancestorContainers={selectedAncestorContainers}
                           layerControls={
                             rootDefinitionMode

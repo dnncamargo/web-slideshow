@@ -23,6 +23,12 @@ interface EffectiveLengthInputProps {
   preferredUnit: AuthoringLengthUnit;
   units: readonly AuthoringLengthUnit[];
   relativeFontSizePx?: number;
+  convertValue?: (
+    value: Length,
+    targetUnit: AuthoringLengthUnit,
+  ) => number | undefined;
+  convertUndefinedValue?: (targetUnit: AuthoringLengthUnit) => number | undefined;
+  conversionUnavailableMessage?: string;
   min?: string;
   step?: string;
   stepByUnit?: Partial<Record<AuthoringLengthUnit, string>>;
@@ -55,6 +61,9 @@ export function EffectiveLengthInput({
   preferredUnit,
   units,
   relativeFontSizePx,
+  convertValue,
+  convertUndefinedValue,
+  conversionUnavailableMessage,
   min,
   step,
   stepByUnit,
@@ -75,6 +84,7 @@ export function EffectiveLengthInput({
   const [unit, setUnit] = useState<AuthoringLengthUnit>(() =>
     getInitialUnit(preserveInheritedUnit ? value ?? inheritedValue : value, units, preferredUnit),
   );
+  const [conversionUnavailable, setConversionUnavailable] = useState(false);
 
   useEffect(() => {
     if (value === undefined) {
@@ -105,6 +115,7 @@ export function EffectiveLengthInput({
 
   function updateValue(nextValue: Length | undefined) {
     if (disabled) return;
+    setConversionUnavailable(false);
     if (!authoringHistory) {
       onChange(nextValue);
       return;
@@ -161,29 +172,47 @@ export function EffectiveLengthInput({
             }
 
             if (value === undefined) {
+              if (convertUndefinedValue) {
+                const converted = convertUndefinedValue(nextUnit);
+                if (converted === undefined || !Number.isFinite(converted)) {
+                  setConversionUnavailable(true);
+                  return;
+                }
+                setConversionUnavailable(false);
+                setUnit(nextUnit);
+                const nextValue = serializeAuthoringLength(converted, nextUnit);
+                if (!authoringHistory) {
+                  onChange(nextValue);
+                  return;
+                }
+                authoringHistory.finish(historyKey);
+                authoringHistory.discrete(historyMeta, () => onChange(nextValue));
+                return;
+              }
+              setConversionUnavailable(false);
               setUnit(nextUnit);
               return;
             }
 
-            const converted = convertAuthoringLength(
-              value,
-              nextUnit,
-              relativeFontSizePx,
-            );
+            const nextValue = convertValue
+              ? convertValue(value, nextUnit)
+              : convertAuthoringLength(value, nextUnit, relativeFontSizePx);
 
-            if (converted === undefined) {
+            if (nextValue === undefined) {
+              setConversionUnavailable(true);
               return;
             }
 
+            setConversionUnavailable(false);
             setUnit(nextUnit);
             if (!authoringHistory) {
-              onChange(serializeAuthoringLength(converted, nextUnit));
+              onChange(serializeAuthoringLength(nextValue, nextUnit));
               return;
             }
 
             authoringHistory.finish(historyKey);
             authoringHistory.discrete(historyMeta, () => {
-              onChange(serializeAuthoringLength(converted, nextUnit));
+              onChange(serializeAuthoringLength(nextValue, nextUnit));
             });
           }}
         >
@@ -194,6 +223,10 @@ export function EffectiveLengthInput({
           ))}
         </select>
       </div>
+
+      {conversionUnavailable && conversionUnavailableMessage ? (
+        <small role="status">{conversionUnavailableMessage}</small>
+      ) : null}
 
       {textStyleSource === "local" || textStyleSource === "linked" ? (
         <TextStylePropertyMeta
@@ -214,6 +247,7 @@ export function EffectiveLengthInput({
           title={inheritedSource === "linked" ? t("inspector.resetLinkedOverride") : t("inspector.useThemeDefault")}
           onClick={() => {
             if (disabled) return;
+            setConversionUnavailable(false);
             setUnit(preferredUnit);
             if (!authoringHistory) {
               onReset();
