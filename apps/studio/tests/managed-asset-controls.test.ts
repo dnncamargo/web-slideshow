@@ -408,9 +408,9 @@ describe("managed asset controls", () => {
     expect((await readManagedAssetControl(owner, path))?.state).toBe("deleted");
   });
 
-  it("reconciles missing managed File and Font associations without touching presentations or deleting Blob data", async () => {
-    seedActiveControl();
+  it("reconciles missing managed File and Font associations without a prior control record", async () => {
     seedCompleteIntent();
+    expect(state.documents.has(controlPath)).toBe(false);
     state.hasPhysical = false;
     state.documents.set(filePath, { file: { name: "Fixture image", source: { storagePath: path, downloadUrl: physical.url } } });
     state.documents.set(fontPath, { family: "Fixture Sans", faces: [
