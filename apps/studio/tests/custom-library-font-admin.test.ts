@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { documents, getIntent, db } = vi.hoisted(() => {
+const { documents, getIntent, db, head } = vi.hoisted(() => {
   const documents = new Map<string, unknown>();
   const getIntent = vi.fn();
+  const head = vi.fn();
   const generatedId = { value: "generated-font-id" };
   const ref = (id: string) => ({ id, create: vi.fn(async (value: unknown) => { documents.set(id, value); }) });
   const collectionFor = (path: string): Record<string, unknown> => ({
@@ -29,13 +30,18 @@ const { documents, getIntent, db } = vi.hoisted(() => {
       delete: (reference: { id: string }) => { documents.delete(reference.id); },
     }),
   };
-  return { documents, getIntent, db };
+  return { documents, getIntent, db, head };
 });
 
+vi.mock("@vercel/blob", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@vercel/blob")>();
+  return { ...original, head };
+});
 vi.mock("firebase-admin/firestore", () => ({ getFirestore: () => db }));
 vi.mock("../src/features/auth/firebase-admin-auth", () => ({ getFirebaseAdminApp: () => ({}) }));
 vi.mock("../src/features/persistence/managed-asset-intents", () => ({ getManagedAssetIntent: getIntent }));
 
+import { BlobNotFoundError } from "@vercel/blob";
 import {
   deleteCustomLibraryFont,
   saveCustomLibraryFont,
@@ -52,6 +58,10 @@ const managedFace = { source: { type: "url" as const, url: managedUrl, format: "
 
 beforeEach(() => {
   documents.clear();
+  head.mockReset();
+  head.mockRejectedValue(new BlobNotFoundError());
+  vi.stubEnv("BLOB_STORE_ID", "store");
+  vi.stubEnv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_store_test-token");
   getIntent.mockReset();
   getIntent.mockResolvedValue({ state: "complete", storagePath: `users/font-owner/assets/${uuid}.woff2`, downloadUrl: managedUrl });
 });
@@ -92,6 +102,37 @@ describe("authoritative Custom Library font writes", () => {
     documents.set("protected-family", { family: "Inter", faces: [face] });
     await expect(deleteCustomLibraryFont("font-owner", "protected-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
     expect(documents.has("protected-family")).toBe(true);
+  });
+
+  it("allows deleting a managed family after its exact Store has been reconciled missing", async () => {
+    documents.set("resolved-family", { family: "Inter", faces: [managedFace, cdnFace] });
+    documents.set(uuid + ".woff2", {
+      storagePath: "users/font-owner/assets/" + uuid + ".woff2",
+      protected: false,
+      state: "deleted",
+      deletedStoreId: "store",
+    });
+    await expect(deleteCustomLibraryFont("font-owner", "resolved-family")).resolves.toBeUndefined();
+    expect(documents.has("resolved-family")).toBe(false);
+  });
+
+  it("refuses managed family deletion if the Blob has reappeared after reconciliation", async () => {
+    documents.set("reappeared-family", { family: "Inter", faces: [managedFace] });
+    documents.set(uuid + ".woff2", {
+      storagePath: "users/font-owner/assets/" + uuid + ".woff2", protected: false, state: "deleted", deletedStoreId: "store",
+    });
+    head.mockResolvedValueOnce({ pathname: "users/font-owner/assets/" + uuid + ".woff2" });
+    await expect(deleteCustomLibraryFont("font-owner", "reappeared-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
+    expect(documents.has("reappeared-family")).toBe(true);
+  });
+
+  it("denies managed family deletion when its tombstone belongs to another Store", async () => {
+    documents.set("wrong-store-family", { family: "Inter", faces: [managedFace] });
+    documents.set(uuid + ".woff2", {
+      storagePath: "users/font-owner/assets/" + uuid + ".woff2", protected: false, state: "deleted", deletedStoreId: "other-store",
+    });
+    await expect(deleteCustomLibraryFont("font-owner", "wrong-store-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
+    expect(documents.has("wrong-store-family")).toBe(true);
   });
 
   it("allows an unambiguous legacy external URL face to be removed", async () => {

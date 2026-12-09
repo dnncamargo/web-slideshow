@@ -21,6 +21,7 @@ export function ManagedAssetAvailabilityControl({
   compact = false,
   reconciliation,
   replacement,
+  onAvailabilityChange,
 }: {
   pathname: string | null;
   expectedStoreId?: string | null;
@@ -28,13 +29,14 @@ export function ManagedAssetAvailabilityControl({
   reconciliation?: {
     assetName: string;
     associations: readonly string[];
-    onComplete: () => void | Promise<void>;
+    onComplete: (asset: { pathname: string; storeId: string }) => void | Promise<void>;
   };
   replacement?: {
     file: PresentationFileResource;
     records: readonly CustomLibraryFileRecord[];
     onReplace: (fileId: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean>;
   };
+  onAvailabilityChange?: (result: { state: ManagedAssetAvailabilityState; storeId: string | null; reconciled: boolean }) => void;
 }) {
   const { t } = useStudioI18n();
   const [result, setResult] = useState<{
@@ -42,7 +44,8 @@ export function ManagedAssetAvailabilityControl({
     sourceStoreId: string | null;
     state: AvailabilityViewState;
     storeId: string | null;
-  }>({ pathname, sourceStoreId: expectedStoreId ?? null, state: pathname && expectedStoreId ? "idle" : "unknown", storeId: null });
+    reconciled: boolean;
+  }>({ pathname, sourceStoreId: expectedStoreId ?? null, state: pathname && expectedStoreId ? "idle" : "unknown", storeId: null, reconciled: false });
   const requestRevisionRef = useRef(0);
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [reconciling, setReconciling] = useState(false);
@@ -57,11 +60,11 @@ export function ManagedAssetAvailabilityControl({
 
   const currentResult = result.pathname === pathname && result.sourceStoreId === (expectedStoreId ?? null)
     ? result
-    : { pathname, sourceStoreId: expectedStoreId ?? null, state: (pathname && expectedStoreId ? "idle" : "unknown") as AvailabilityViewState, storeId: null };
+    : { pathname, sourceStoreId: expectedStoreId ?? null, state: (pathname && expectedStoreId ? "idle" : "unknown") as AvailabilityViewState, storeId: null, reconciled: false };
 
-  async function fetchAvailability(targetPath: string, targetStoreId: string): Promise<{ state: ManagedAssetAvailabilityState; storeId: string | null }> {
+  async function fetchAvailability(targetPath: string, targetStoreId: string): Promise<{ state: ManagedAssetAvailabilityState; storeId: string | null; reconciled: boolean }> {
     const user = getCurrentNonAnonymousUser();
-    if (!user || user.isAnonymous) return { state: "unknown", storeId: null };
+    if (!user || user.isAnonymous) return { state: "unknown", storeId: null, reconciled: false };
     const response = await fetch("/api/managed-assets/availability", {
       method: "POST",
       headers: {
@@ -71,22 +74,24 @@ export function ManagedAssetAvailabilityControl({
       body: JSON.stringify({ pathname: targetPath, expectedStoreId: targetStoreId }),
       cache: "no-store",
     });
-    if (!response.ok) return { state: "unknown", storeId: null };
+    if (!response.ok) return { state: "unknown", storeId: null, reconciled: false };
     const result: unknown = await response.json();
-    if (typeof result !== "object" || result === null) return { state: "unknown", storeId: null };
+    if (typeof result !== "object" || result === null) return { state: "unknown", storeId: null, reconciled: false };
     const value = result as Record<string, unknown>;
     const state = value.state === "available" || value.state === "missing" || value.state === "unknown" ? value.state : "unknown";
     const checkedStoreId = typeof value.storeId === "string" ? value.storeId : null;
+    const reconciled = state === "missing" && value.reconciled === true;
     return checkedStoreId?.toLowerCase() === targetStoreId.toLowerCase()
-      ? { state, storeId: checkedStoreId }
-      : { state: "unknown", storeId: null };
+      ? { state, storeId: checkedStoreId, reconciled }
+      : { state: "unknown", storeId: null, reconciled: false };
   }
 
   async function checkAvailability(): Promise<void> {
     if (!pathname || !expectedStoreId || currentResult.state === "checking") return;
     const requestRevision = requestRevisionRef.current + 1;
     requestRevisionRef.current = requestRevision;
-    setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null });
+    setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null, reconciled: false });
+    onAvailabilityChange?.({ state: "unknown", storeId: null, reconciled: false });
     try {
       const checked = await fetchAvailability(pathname, expectedStoreId);
       if (requestRevisionRef.current !== requestRevision) return;
@@ -95,9 +100,14 @@ export function ManagedAssetAvailabilityControl({
         sourceStoreId: expectedStoreId,
         state: checked.state,
         storeId: checked.storeId,
+        reconciled: checked.reconciled,
       });
+      onAvailabilityChange?.({ state: checked.state, storeId: checked.storeId, reconciled: checked.reconciled });
     } catch {
-      if (requestRevisionRef.current === requestRevision) setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null });
+      if (requestRevisionRef.current === requestRevision) {
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null, reconciled: false });
+        onAvailabilityChange?.({ state: "unknown", storeId: null, reconciled: false });
+      }
     }
   }
 
@@ -112,32 +122,32 @@ export function ManagedAssetAvailabilityControl({
     setReplacementError(false);
     const requestRevision = requestRevisionRef.current + 1;
     requestRevisionRef.current = requestRevision;
-    setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null });
+    setResult({ pathname, sourceStoreId: expectedStoreId, state: "checking", storeId: null, reconciled: false });
     try {
       const sourceCheck = await fetchAvailability(pathname, expectedStoreId);
       if (requestRevisionRef.current !== requestRevision) return;
       if (sourceCheck.state !== "missing") {
-        setResult({ pathname, sourceStoreId: expectedStoreId, state: sourceCheck.state, storeId: sourceCheck.storeId });
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: sourceCheck.state, storeId: sourceCheck.storeId, reconciled: false });
         setReplacementError(true);
         return;
       }
       const candidateCheck = await fetchAvailability(candidateIdentity.storagePath, candidateIdentity.storeId);
       if (requestRevisionRef.current !== requestRevision) return;
       if (candidateCheck.state !== "available") {
-        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId });
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId, reconciled: false });
         setReplacementError(true);
         return;
       }
       const replaced = await replacement.onReplace(replacement.file.id, replacement.file.source.type === "url" ? replacement.file.source.url : "", candidate);
       if (!replaced) {
-        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId });
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "missing", storeId: expectedStoreId, reconciled: false });
         setReplacementError(true);
         return;
       }
       setReplacementId("");
     } catch {
       if (requestRevisionRef.current === requestRevision) {
-        setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null });
+        setResult({ pathname, sourceStoreId: expectedStoreId, state: "unknown", storeId: null, reconciled: false });
         setReplacementError(true);
       }
     } finally {
@@ -167,8 +177,9 @@ export function ManagedAssetAvailabilityControl({
         throw new Error("Invalid reconciliation response.");
       }
       setReconcileOpen(false);
-      setResult({ pathname, sourceStoreId: expectedStoreId ?? null, state: "unknown", storeId: null });
-      await reconciliation.onComplete();
+      setResult({ pathname, sourceStoreId: expectedStoreId ?? null, state: "missing", storeId: expectedStoreId, reconciled: true });
+      onAvailabilityChange?.({ state: "missing", storeId: expectedStoreId, reconciled: true });
+      await reconciliation.onComplete({ pathname, storeId: expectedStoreId });
     } catch {
       setReconcileError(true);
     } finally {
@@ -200,7 +211,7 @@ export function ManagedAssetAvailabilityControl({
         {stateLabel}
         {storeId ? <small className={styles.storeId}>{t("managedAssetAvailability.storeId", { storeId })}</small> : null}
       </span>
-      {state === "missing" && storeId && storeId === expectedStoreId && reconciliation ? (
+      {state === "missing" && !currentResult.reconciled && storeId && storeId === expectedStoreId && reconciliation ? (
         <Button size="compact" variant="danger" disabled={reconciling} onClick={() => { setReconcileError(false); setReconcileOpen(true); }}>
           {t("managedAssetAvailability.reconcile")}
         </Button>

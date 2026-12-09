@@ -5,6 +5,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StudioI18nProvider } from "../src/features/i18n/studio-i18n-context";
+
+vi.mock("../src/features/auth/firebase-auth", () => ({
+  getCurrentNonAnonymousUser: () => ({ uid: "owner-1", isAnonymous: false, getIdToken: async () => "id-token" }),
+}));
 import { CustomLibraryFontBrowser } from "../src/features/custom-library/custom-library-font-browser";
 import { CustomLibraryFontDetails } from "../src/features/custom-library/custom-library-font-details";
 import type { CustomLibraryFontRecord } from "../src/features/custom-library/custom-library-font";
@@ -36,6 +40,7 @@ describe("Custom Library Font browser and details", () => {
   afterEach(() => {
     act(() => root.unmount());
     document.body.innerHTML = "";
+    vi.unstubAllGlobals();
   });
 
   it("renders one selectable compact row per master without the repository id", () => {
@@ -92,7 +97,7 @@ describe("Custom Library Font browser and details", () => {
     expect(onViewInStorage).toHaveBeenCalledWith("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2");
   });
 
-  it("blocks Fonts deletion for a managed upload while leaving CDN and external deletion available", () => {
+  it("unlocks Delete font only after the missing managed face has been reconciled", async () => {
     const managedRecord: CustomLibraryFontRecord = {
       id: "managed-font",
       font: { family: "Managed Sans", faces: [{
@@ -100,10 +105,30 @@ describe("Custom Library Font browser and details", () => {
         provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
       }] },
     };
-    act(() => root.render(<StudioI18nProvider><CustomLibraryFontDetails record={managedRecord} ownerId="owner-1" onDelete={vi.fn()} /></StudioI18nProvider>));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ state: "missing", storeId: "abc" }))
+      .mockResolvedValueOnce(Response.json({ alreadyReconciled: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onManagedAssetReconciled = vi.fn();
+    act(() => root.render(<StudioI18nProvider><CustomLibraryFontDetails record={managedRecord} ownerId="owner-1" onDelete={vi.fn()} onManagedAssetReconciled={onManagedAssetReconciled} /></StudioI18nProvider>));
     const managedDelete = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Delete font");
     expect(managedDelete?.disabled).toBe(true);
-    expect(container.textContent).toContain("Uploaded font faces cannot be removed from Fonts.");
+    expect(container.textContent).toContain("Resolve every missing uploaded face");
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Check availability")?.click();
+    });
+    expect(container.textContent).toContain("Source missing");
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Delete font")?.disabled).toBe(true);
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Reconcile missing asset")?.click();
+    });
+    const dialog = container.querySelector("[role=\"dialog\"]");
+    await act(async () => {
+      Array.from(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((button) => button.textContent === "Reconcile missing asset")?.click();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onManagedAssetReconciled).toHaveBeenCalledWith({ pathname: "users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2", storeId: "abc" });
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Delete font")?.disabled).toBe(false);
 
     act(() => root.render(<StudioI18nProvider><CustomLibraryFontDetails record={record} ownerId="owner-1" onDelete={vi.fn()} /></StudioI18nProvider>));
     const externalDelete = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Delete font");

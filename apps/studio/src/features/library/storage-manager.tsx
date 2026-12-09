@@ -223,7 +223,7 @@ export interface StorageManagerProps {
   focusPathname: string | null;
   onFocusResolved: (pathname: string) => void;
   onPhysicalDelete: () => void;
-  onManagedAssetReconciled: () => void | Promise<void>;
+  onManagedAssetReconciled: (asset: { pathname: string; storeId: string }) => void | Promise<void>;
 }
 
 export function StorageManager({ files, fonts, uploading, uploadError, libraryRefreshFailed, usageRefreshKey, focusPathname, onFocusResolved, onPhysicalDelete, onManagedAssetReconciled }: StorageManagerProps) {
