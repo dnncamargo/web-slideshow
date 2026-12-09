@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ head: vi.fn(), del: vi.fn() }));
+const mocks = vi.hoisted(() => ({ head: vi.fn(), del: vi.fn(), readControl: vi.fn() }));
 vi.mock("@vercel/blob", () => ({
   BlobNotFoundError: class BlobNotFoundError extends Error {},
   head: mocks.head,
   del: mocks.del,
+}));
+vi.mock("../src/features/persistence/managed-asset-controls", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/features/persistence/managed-asset-controls")>()),
+  readManagedAssetControl: mocks.readControl,
 }));
 
 import { BlobNotFoundError } from "@vercel/blob";
@@ -18,6 +22,7 @@ beforeEach(() => {
   vi.stubEnv("BLOB_STORE_ID", "verified-test-store");
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_verified-test-store_test-token");
   mocks.head.mockResolvedValue({ pathname });
+  mocks.readControl.mockResolvedValue(null);
 });
 
 describe("checkManagedAssetAvailability", () => {
@@ -35,6 +40,18 @@ describe("checkManagedAssetAvailability", () => {
     await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
       state: "missing",
       storeId: "verified-test-store",
+    });
+  });
+
+  it("marks a missing source reconciled only for the exact deleted Store tombstone", async () => {
+    mocks.head.mockRejectedValue(new BlobNotFoundError());
+    mocks.readControl.mockResolvedValue({ state: "deleted", deletedStoreId: "verified-test-store" });
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "missing", storeId: "verified-test-store", reconciled: true,
+    });
+    mocks.readControl.mockResolvedValue({ state: "deleted", deletedStoreId: "other-store" });
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "missing", storeId: "verified-test-store",
     });
   });
 

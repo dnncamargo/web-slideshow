@@ -30,7 +30,7 @@ describe("ManagedAssetAvailabilityControl", () => {
 
   function render(
     pathname: string | null,
-    reconciliation?: { assetName: string; associations: readonly string[]; onComplete: () => void | Promise<void> },
+    reconciliation?: { assetName: string; associations: readonly string[]; onComplete: (asset: { pathname: string; storeId: string }) => void | Promise<void> },
     expectedStoreId: string | null = "test-store",
     replacement?: { file: PresentationFileResource; records: readonly CustomLibraryFileRecord[]; onReplace: (fileId: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean> },
   ): HTMLDivElement {
@@ -269,8 +269,9 @@ describe("ManagedAssetAvailabilityControl", () => {
       body: JSON.stringify({ pathname, expectedStoreId: "test-store" }),
       cache: "no-store",
     }));
-    expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("Unverified");
+    expect(onComplete).toHaveBeenCalledWith({ pathname, storeId: "test-store" });
+    expect(container.querySelector('[data-managed-asset-availability="missing"]')).not.toBeNull();
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).some((button) => button.textContent === "Reconcile missing asset")).toBe(false);
   });
 
   it("never enables reconciliation for unknown availability", async () => {

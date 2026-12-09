@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@web-slideshow/ui";
 
 import { useStudioI18n } from "../i18n/studio-i18n-context";
@@ -16,6 +17,8 @@ interface CustomLibraryFontDetailsProps {
   onDelete: () => void;
   ownerId?: string | null;
   onViewInStorage?: (pathname: string) => void;
+  reconciledAssetKeys?: ReadonlySet<string>;
+  onManagedAssetReconciled?: (asset: { pathname: string; storeId: string }) => void | Promise<void>;
 }
 
 const styleOrder = { normal: 0, italic: 1 } as const;
@@ -42,8 +45,9 @@ export function resolveManagedFontStoragePath(face: CustomLibraryFontFace, owner
   return identity.pathname;
 }
 
-export function CustomLibraryFontDetails({ record, pending = false, onDelete, ownerId = null, onViewInStorage }: CustomLibraryFontDetailsProps) {
+export function CustomLibraryFontDetails({ record, pending = false, onDelete, ownerId = null, onViewInStorage, reconciledAssetKeys = new Set<string>(), onManagedAssetReconciled }: CustomLibraryFontDetailsProps) {
   const { t } = useStudioI18n();
+  const [locallyReconciledAssetKeys, setLocallyReconciledAssetKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   if (!record) {
     return (
@@ -60,7 +64,26 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
   const stylesInUse = [...new Set(record.font.faces.map((face) => face.style))]
     .sort((first, second) => (first === undefined ? -1 : second === undefined ? 1 : styleOrder[first] - styleOrder[second]))
     .map((style) => styleLabel(style, t));
-  const removalBlocked = record.font.faces.some((face) => fontFaceRemovalSafety(face, ownerId ?? "") !== "removable");
+  const resolvedAssetKeys = new Set([...reconciledAssetKeys, ...locallyReconciledAssetKeys]);
+  const faceRows = record.font.faces.map((face, index) => {
+    const identity = managedFontFaceAvailabilityIdentity(face);
+    const key = identity ? identity.storeId.toLowerCase() + ":" + identity.storagePath : null;
+    const label = [weightLabel(face.weight, t), styleLabel(face.style, t), face.source.format?.toUpperCase()]
+      .filter((value): value is string => value !== undefined)
+      .join(" · ") || record.font.family;
+    return { face, index, identity, key, label };
+  });
+  const removalBlocked = faceRows.some(({ face, key }) =>
+    fontFaceRemovalSafety(face, ownerId ?? "") !== "removable" && (!key || !resolvedAssetKeys.has(key)));
+
+  function updateResolvedAsset(identity: { storagePath: string; storeId: string }, reconciled: boolean) {
+    const key = identity.storeId.toLowerCase() + ":" + identity.storagePath;
+    setLocallyReconciledAssetKeys((current) => {
+      const next = new Set(current);
+      if (reconciled) next.add(key); else next.delete(key);
+      return next;
+    });
+  }
 
   return (
     <aside className={`${styles.detailsPane} ${styles.fontDetailsPane}`} aria-label={t("library.details")}>
@@ -74,15 +97,26 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
           <dt>{t("customLibrary.fontDetails.faceList")}</dt>
           <dd>
             <ul className={styles.customLibraryFontFaceList}>
-              {record.font.faces.map((face, index) => (
-                <li className={styles.customLibraryFontFaceRow} key={`${face.source.url}-${index}`}>
+              {faceRows.map(({ face, index, identity, label }) => (
+                <li className={styles.customLibraryFontFaceRow} key={face.source.url + "-" + index}>
                   {[weightLabel(face.weight, t), styleLabel(face.style, t), face.subset, face.source.format?.toUpperCase()]
                     .filter((value): value is string => value !== undefined)
                     .join(" · ")}
                 <ManagedAssetAvailabilityControl
-                  pathname={managedFontFaceAvailabilityIdentity(face)?.storagePath ?? null}
-                  expectedStoreId={managedFontFaceAvailabilityIdentity(face)?.storeId ?? null}
+                  pathname={identity?.storagePath ?? null}
+                  expectedStoreId={identity?.storeId ?? null}
                   compact
+                  reconciliation={identity ? {
+                    assetName: label,
+                    associations: [label + " (Font face)"],
+                    onComplete: async (asset) => {
+                      updateResolvedAsset(identity, true);
+                      await onManagedAssetReconciled?.(asset);
+                    },
+                  } : undefined}
+                  onAvailabilityChange={({ reconciled }) => {
+                    if (identity) updateResolvedAsset(identity, reconciled);
+                  }}
                 />
                 {resolveManagedFontStoragePath(face, ownerId) && onViewInStorage ? (
                   <Button size="compact" onClick={() => {

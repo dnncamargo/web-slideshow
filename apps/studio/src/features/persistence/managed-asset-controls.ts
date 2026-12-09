@@ -15,6 +15,7 @@ import { isManagedAssetControlPath } from "./managed-asset-control-path";
 import {
   configuredManagedAssetStoreId,
   managedAssetBlobIdentityFromUrl,
+  managedAssetStoreIdsMatch,
   normalizeManagedAssetStoreId,
 } from "./managed-asset-blob-identity";
 import type { ManagedAssetIntent } from "./managed-asset-intents";
@@ -31,6 +32,7 @@ export interface ManagedAssetControl {
   deleteAttemptId?: string;
   deleteLeaseExpiresAt?: Timestamp;
   deleteOperationId?: string;
+  deletedStoreId?: string;
 }
 
 export type ManagedAssetControlErrorCode =
@@ -288,7 +290,13 @@ async function markDeletionFailed(uid: string, storagePath: string, operationId:
   });
 }
 
-async function finalizeManagedAssetDeletion(uid: string, storagePath: string, operationId: string, storeId: string): Promise<boolean> {
+async function finalizeManagedAssetDeletion(
+  uid: string,
+  storagePath: string,
+  operationId: string,
+  storeId: string,
+  preserveFontAssociations = false,
+): Promise<boolean> {
   const ref = managedAssetControlRef(uid, storagePath);
   return db().runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
@@ -303,7 +311,7 @@ async function finalizeManagedAssetDeletion(uid: string, storagePath: string, op
     const intentQuery = firestore.collection(`users/${uid}/managedAssets`)
       .where("storagePath", "==", storagePath);
     const [fontSnapshot, fileSnapshot, intentSnapshot] = await Promise.all([
-      queryFontDocs(transaction, uid),
+      preserveFontAssociations ? Promise.resolve(null) : queryFontDocs(transaction, uid),
       transaction.get(fileQuery),
       transaction.get(intentQuery),
     ]);
@@ -314,7 +322,7 @@ async function finalizeManagedAssetDeletion(uid: string, storagePath: string, op
     }
 
     const fontUpdates: Array<{ ref: DocumentReference; value: CustomLibraryFontDraft | null }> = [];
-    fontSnapshot.docs.forEach((document) => {
+    fontSnapshot?.docs.forEach((document) => {
       const font = parseCustomLibraryFontDraft(document.data());
       const next = removeFontPath(font, storagePath, storeId);
       if (next !== font) fontUpdates.push({ ref: document.ref, value: next });
@@ -326,6 +334,7 @@ async function finalizeManagedAssetDeletion(uid: string, storagePath: string, op
       deleteAttemptId: FieldValue.delete(),
       deleteLeaseExpiresAt: FieldValue.delete(),
       deletedAt: FieldValue.serverTimestamp(),
+      deletedStoreId: storeId,
       updatedAt: FieldValue.serverTimestamp(),
     });
     fontUpdates.forEach(({ ref: fontRef, value }) => value ? transaction.set(fontRef, value) : transaction.delete(fontRef));
@@ -432,7 +441,11 @@ async function reserveMissingAssetReconciliation(
     // Treat that absence as an unprotected active asset, then create the same
     // reservation barrier used for assets with explicit control metadata.
     const current = controlSnapshot.exists ? parseControl(controlSnapshot.data(), storagePath) : null;
-    if (current?.state === "deleted") return { operationId: current.deleteOperationId ?? operationId, attemptId, alreadyReconciled: true };
+    if (current?.state === "deleted") {
+      if (typeof current.deletedStoreId !== "string") throw new ManagedAssetControlError("identity_conflict");
+      if (!managedAssetStoreIdsMatch(current.deletedStoreId, storeId)) throw new ManagedAssetControlError("store_mismatch");
+      return { operationId: current.deleteOperationId ?? operationId, attemptId, alreadyReconciled: true };
+    }
     if (current?.protected) throw new ManagedAssetControlError("protected");
 
     let reservedOperationId = operationId;
@@ -524,7 +537,7 @@ export async function reconcileMissingManagedAsset(
     // Recheck after acquiring the Firestore upload barrier; the UI's earlier status
     // is informational and never authorizes this mutation.
     await assertManagedAssetMissing(storagePath, storeId);
-    if (!await finalizeManagedAssetDeletion(uid, storagePath, reservation.operationId, storeId)) {
+    if (!await finalizeManagedAssetDeletion(uid, storagePath, reservation.operationId, storeId, true)) {
       const latest = await readManagedAssetControl(uid, storagePath);
       if (latest?.state !== "deleted") throw new ManagedAssetControlError("deletion_in_progress");
     }

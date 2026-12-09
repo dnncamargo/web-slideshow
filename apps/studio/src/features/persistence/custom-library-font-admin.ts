@@ -1,3 +1,4 @@
+import { BlobNotFoundError, head } from "@vercel/blob";
 import { getFirestore } from "firebase-admin/firestore";
 
 import { getFirebaseAdminApp } from "../auth/firebase-admin-auth";
@@ -5,6 +6,7 @@ import type { CustomLibraryFontDraft, CustomLibraryFontFace } from "../custom-li
 import { fontFaceRemovalSafety, hasSameFontFaceIdentity, managedFontPathFromUrl } from "../custom-library/custom-library-font-provenance";
 import { parseCustomLibraryFontDraft } from "../custom-library/custom-library-font-schema";
 import { managedAssetControlRef } from "./managed-asset-controls";
+import { configuredManagedAssetStoreId, managedAssetBlobIdentityFromUrl, managedAssetStoreIdsMatch } from "./managed-asset-blob-identity";
 import { getManagedAssetIntent } from "./managed-asset-intents";
 import { assertStableAssetDocumentId, canonicalValuesEqual } from "./firestore-idempotency";
 
@@ -130,14 +132,57 @@ export async function updateCustomLibraryFont(uid: string, id: string, input: un
   });
 }
 
+async function assertManagedFontFaceReconciled(
+  transaction: FirebaseFirestore.Transaction,
+  uid: string,
+  face: CustomLibraryFontFace,
+): Promise<void> {
+  const identity = managedFontPathFromUrl(face.source.url, uid);
+  const blobIdentity = managedAssetBlobIdentityFromUrl(face.source.url);
+  const provenance = face.provenance;
+  const extension = identity?.pathname.slice(identity.pathname.lastIndexOf(".")).toLowerCase();
+  const expectedFormat = extension === ".ttf" ? "truetype" : extension === ".otf" ? "opentype" : extension?.slice(1);
+  if (!identity || !blobIdentity || identity.pathname !== blobIdentity.storagePath
+    || face.source.format !== expectedFormat
+    || (provenance !== undefined && (provenance.kind !== "managed-upload"
+      || provenance.assetId.toLowerCase() !== identity.assetId.toLowerCase()))) {
+    throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+  }
+
+  const configuredStoreId = configuredManagedAssetStoreId(process.env.BLOB_STORE_ID, process.env.BLOB_READ_WRITE_TOKEN);
+  if (!configuredStoreId || !managedAssetStoreIdsMatch(configuredStoreId, blobIdentity.storeId)
+    || !(process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim())) {
+    throw new CustomLibraryFontWriteError("unverified_managed_face");
+  }
+
+  try {
+    const physical = await head(identity.pathname, { storeId: configuredStoreId });
+    if (physical.pathname !== identity.pathname) throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+    throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+  } catch (error) {
+    if (error instanceof CustomLibraryFontWriteError) throw error;
+    if (!(error instanceof BlobNotFoundError)) throw new CustomLibraryFontWriteError("unverified_managed_face");
+  }
+
+  const control = await transaction.get(managedAssetControlRef(uid, identity.pathname));
+  const deletedStoreId = control.exists ? control.get("deletedStoreId") : undefined;
+  if (!control.exists || control.get("storagePath") !== identity.pathname
+    || control.get("state") !== "deleted" || control.get("protected") !== false
+    || typeof deletedStoreId !== "string"
+    || !managedAssetStoreIdsMatch(deletedStoreId, blobIdentity.storeId)) {
+    throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+  }
+}
+
 export async function deleteCustomLibraryFont(uid: string, id: string): Promise<void> {
   const ref = fontCollection(uid).doc(id);
   await getFirestore(getFirebaseAdminApp()).runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) return;
     const font = parseFont(snapshot.data());
-    if (font.faces.some((face) => fontFaceRemovalSafety(face, uid) !== "removable")) {
-      throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+    for (const face of font.faces) {
+      if (fontFaceRemovalSafety(face, uid) === "removable") continue;
+      await assertManagedFontFaceReconciled(transaction, uid, face);
     }
     transaction.delete(ref);
   });

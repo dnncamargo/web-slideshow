@@ -408,7 +408,7 @@ describe("managed asset controls", () => {
     expect((await readManagedAssetControl(owner, path))?.state).toBe("deleted");
   });
 
-  it("reconciles missing managed File and Font associations without a prior control record", async () => {
+  it("reconciles missing File associations but retains Font families for explicit deletion", async () => {
     seedCompleteIntent();
     expect(state.documents.has(controlPath)).toBe(false);
     state.hasPhysical = false;
@@ -439,9 +439,10 @@ describe("managed asset controls", () => {
     await expect(reconcileMissingManagedAsset(owner, path, "test-store")).resolves.toEqual({ alreadyReconciled: false });
 
     expect(state.documents.has(filePath)).toBe(false);
-    expect(state.documents.get(fontPath)?.faces).toHaveLength(1);
-    expect((state.documents.get(fontPath)?.faces as Array<{ source: { url: string } }>)[0]?.source.url).toBe(cdnUrl);
-    expect(state.documents.has(emptyFontPath)).toBe(false);
+    expect(state.documents.get(fontPath)?.faces).toHaveLength(2);
+    expect((state.documents.get(fontPath)?.faces as Array<{ source: { url: string } }>).map((face) => face.source.url)).toEqual([physical.url, cdnUrl]);
+    expect(state.documents.has(emptyFontPath)).toBe(true);
+    expect(state.documents.get(emptyFontPath)?.faces).toHaveLength(1);
     expect(state.documents.has(`users/${owner}/customLibraryFiles/file-2`)).toBe(true);
     expect(state.documents.has(`users/${owner}/customLibraryFonts/font-unrelated`)).toBe(true);
     expect(state.documents.get(intentPath)?.state).toBe("deleted");
@@ -470,7 +471,7 @@ describe("managed asset controls", () => {
     expect(state.del).not.toHaveBeenCalled();
   });
 
-  it("removes only matching Store associations and preserves a foreign Store Font face and File", async () => {
+  it("preserves all Font faces while removing the matching Store File association", async () => {
     seedActiveControl();
     seedCompleteIntent();
     state.hasPhysical = false;
@@ -488,6 +489,7 @@ describe("managed asset controls", () => {
     expect(state.documents.has(filePath)).toBe(false);
     expect(state.documents.has(foreignFilePath)).toBe(true);
     expect((state.documents.get(fontPath)?.faces as Array<{ source: { url: string }; provenance?: { kind: string } }>).map((face) => face.provenance?.kind === "external-url" ? face.provenance.kind : face.source.url)).toEqual([
+      physical.url,
       "external-url",
       cdnUrl,
     ]);
@@ -614,6 +616,22 @@ describe("managed asset controls", () => {
     });
     await expect(reconcileMissingManagedAsset(owner, noAssociationPath, "test-store")).resolves.toEqual({ alreadyReconciled: false });
     expect(state.documents.get(`users/${owner}/managedAssetControls/223e4567-e89b-42d3-a456-426614174000.png`)?.state).toBe("deleted");
+  });
+
+  it("does not treat a prior reconciliation tombstone from another Store as idempotent", async () => {
+    state.hasPhysical = false;
+    state.documents.set(controlPath, {
+      storagePath: path,
+      protected: false,
+      state: "deleted",
+      deletedStoreId: "store-a",
+    });
+
+    await expect(reconcileMissingManagedAsset(owner, path, "test-store"))
+      .rejects.toMatchObject({ code: "store_mismatch" });
+
+    expect(state.documents.get(controlPath)?.deletedStoreId).toBe("store-a");
+    expect(state.del).not.toHaveBeenCalled();
   });
 
   it("blocks duplicate and concurrent control changes while keeping normal Blob deletion separate", async () => {

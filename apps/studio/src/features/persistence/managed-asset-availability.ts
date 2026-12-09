@@ -1,13 +1,15 @@
 import { BlobNotFoundError, head } from "@vercel/blob";
 
 import { validateManagedAssetPath } from "./managed-asset-controls";
-import { configuredManagedAssetStoreId, normalizeManagedAssetStoreId } from "./managed-asset-blob-identity";
+import { configuredManagedAssetStoreId, managedAssetStoreIdsMatch, normalizeManagedAssetStoreId } from "./managed-asset-blob-identity";
+import { readManagedAssetControl } from "./managed-asset-controls";
 
 export type ManagedAssetAvailabilityState = "available" | "missing" | "unknown";
 
 export interface ManagedAssetAvailabilityResult {
   state: ManagedAssetAvailabilityState;
   storeId?: string;
+  reconciled?: boolean;
 }
 
 export async function checkManagedAssetAvailability(
@@ -38,7 +40,13 @@ export async function checkManagedAssetAvailability(
     if (blob.pathname !== storagePath) return { state: "unknown", storeId: expected };
     return { state: "available", storeId: expected };
   } catch (error) {
-    if (error instanceof BlobNotFoundError) return { state: "missing", storeId: expected };
+    if (error instanceof BlobNotFoundError) {
+      const control = await readManagedAssetControl(uid, storagePath).catch(() => null);
+      const reconciled = control?.state === "deleted"
+        && typeof control.deletedStoreId === "string"
+        && managedAssetStoreIdsMatch(control.deletedStoreId, expected);
+      return { state: "missing", storeId: expected, ...(reconciled ? { reconciled: true } : {}) };
+    }
     return { state: "unknown", storeId: expected };
   }
 }
