@@ -75,7 +75,7 @@ describe("Custom Library Font browser and details", () => {
     expect(container.querySelector("button")).toBeNull();
   });
 
-  it("offers an exact Storage link for a canonical managed font face", () => {
+  it("offers an exact Storage link for a canonical managed font face", async () => {
     const onViewInStorage = vi.fn();
     const managedRecord: CustomLibraryFontRecord = {
       id: "managed-font",
@@ -90,43 +90,53 @@ describe("Custom Library Font browser and details", () => {
         }],
       },
     };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ state: "unknown" }));
+    vi.stubGlobal("fetch", fetchMock);
     act(() => root.render(<StudioI18nProvider><CustomLibraryFontDetails record={managedRecord} ownerId="owner-1" onDelete={vi.fn()} onViewInStorage={onViewInStorage} /></StudioI18nProvider>));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const link = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "View in Storage");
     expect(link).toBeTruthy();
     act(() => link?.click());
     expect(onViewInStorage).toHaveBeenCalledWith("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2");
   });
 
-  it("unlocks Delete font only after the missing managed face has been reconciled", async () => {
+  it("unlocks Delete font when each managed face is available or reconciled as missing", async () => {
     const managedRecord: CustomLibraryFontRecord = {
       id: "managed-font",
-      font: { family: "Managed Sans", faces: [{
-        source: { type: "url", url: "https://abc.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2", format: "woff2" },
-        provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
-      }] },
+      font: { family: "Managed Sans", faces: [
+        {
+          source: { type: "url", url: "https://abc.public.blob.vercel-storage.com/users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2", format: "woff2" },
+          provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
+        },
+        {
+          source: { type: "url", url: "https://abc.public.blob.vercel-storage.com/users/owner-1/assets/223e4567-e89b-42d3-a456-426614174001.woff2", format: "woff2" },
+          provenance: { kind: "managed-upload", assetId: "223e4567-e89b-42d3-a456-426614174001" },
+        },
+      ] },
     };
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ state: "missing", storeId: "abc" }))
+      .mockResolvedValueOnce(Response.json({ state: "available", storeId: "abc" }))
       .mockResolvedValueOnce(Response.json({ alreadyReconciled: false }));
     vi.stubGlobal("fetch", fetchMock);
     const onManagedAssetReconciled = vi.fn();
     act(() => root.render(<StudioI18nProvider><CustomLibraryFontDetails record={managedRecord} ownerId="owner-1" onDelete={vi.fn()} onManagedAssetReconciled={onManagedAssetReconciled} /></StudioI18nProvider>));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     const managedDelete = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Delete font");
     expect(managedDelete?.disabled).toBe(true);
-    expect(container.textContent).toContain("Resolve every missing uploaded face");
-    await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Check availability")?.click();
-    });
+    expect(container.textContent).toContain("Reconcile each missing uploaded face");
+    const faceRows = container.querySelectorAll("ul li");
     expect(container.textContent).toContain("Source missing");
     expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Delete font")?.disabled).toBe(true);
     await act(async () => {
-      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Reconcile missing asset")?.click();
+      Array.from(faceRows[0]?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((button) => button.textContent === "Reconcile missing asset")?.click();
     });
     const dialog = container.querySelector("[role=\"dialog\"]");
     await act(async () => {
       Array.from(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((button) => button.textContent === "Reconcile missing asset")?.click();
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(onManagedAssetReconciled).toHaveBeenCalledWith({ pathname: "users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2", storeId: "abc" });
     expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Delete font")?.disabled).toBe(false);
 

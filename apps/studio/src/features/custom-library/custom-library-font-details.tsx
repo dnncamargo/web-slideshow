@@ -17,7 +17,8 @@ interface CustomLibraryFontDetailsProps {
   onDelete: () => void;
   ownerId?: string | null;
   onViewInStorage?: (pathname: string) => void;
-  reconciledAssetKeys?: ReadonlySet<string>;
+  resolvedAssetKeys?: ReadonlySet<string>;
+  onManagedAssetAvailabilityChange?: (asset: { pathname: string; storeId: string }, result: { state: "available" | "missing" | "unknown"; storeId: string | null; reconciled: boolean }) => void;
   onManagedAssetReconciled?: (asset: { pathname: string; storeId: string }) => void | Promise<void>;
 }
 
@@ -45,9 +46,9 @@ export function resolveManagedFontStoragePath(face: CustomLibraryFontFace, owner
   return identity.pathname;
 }
 
-export function CustomLibraryFontDetails({ record, pending = false, onDelete, ownerId = null, onViewInStorage, reconciledAssetKeys = new Set<string>(), onManagedAssetReconciled }: CustomLibraryFontDetailsProps) {
+export function CustomLibraryFontDetails({ record, pending = false, onDelete, ownerId = null, onViewInStorage, resolvedAssetKeys = new Set<string>(), onManagedAssetAvailabilityChange, onManagedAssetReconciled }: CustomLibraryFontDetailsProps) {
   const { t } = useStudioI18n();
-  const [locallyReconciledAssetKeys, setLocallyReconciledAssetKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [locallyResolvedAssetKeys, setLocallyResolvedAssetKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   if (!record) {
     return (
@@ -64,7 +65,7 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
   const stylesInUse = [...new Set(record.font.faces.map((face) => face.style))]
     .sort((first, second) => (first === undefined ? -1 : second === undefined ? 1 : styleOrder[first] - styleOrder[second]))
     .map((style) => styleLabel(style, t));
-  const resolvedAssetKeys = new Set([...reconciledAssetKeys, ...locallyReconciledAssetKeys]);
+  const safeAssetKeys = new Set([...resolvedAssetKeys, ...locallyResolvedAssetKeys]);
   const faceRows = record.font.faces.map((face, index) => {
     const identity = managedFontFaceAvailabilityIdentity(face);
     const key = identity ? identity.storeId.toLowerCase() + ":" + identity.storagePath : null;
@@ -74,13 +75,13 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
     return { face, index, identity, key, label };
   });
   const removalBlocked = faceRows.some(({ face, key }) =>
-    fontFaceRemovalSafety(face, ownerId ?? "") !== "removable" && (!key || !resolvedAssetKeys.has(key)));
+    fontFaceRemovalSafety(face, ownerId ?? "") !== "removable" && (!key || !safeAssetKeys.has(key)));
 
-  function updateResolvedAsset(identity: { storagePath: string; storeId: string }, reconciled: boolean) {
+  function updateResolvedAsset(identity: { storagePath: string; storeId: string }, resolved: boolean) {
     const key = identity.storeId.toLowerCase() + ":" + identity.storagePath;
-    setLocallyReconciledAssetKeys((current) => {
+    setLocallyResolvedAssetKeys((current) => {
       const next = new Set(current);
-      if (reconciled) next.add(key); else next.delete(key);
+      if (resolved) next.add(key); else next.delete(key);
       return next;
     });
   }
@@ -105,6 +106,7 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
                 <ManagedAssetAvailabilityControl
                   pathname={identity?.storagePath ?? null}
                   expectedStoreId={identity?.storeId ?? null}
+                  autoCheckAvailability={Boolean(identity)}
                   compact
                   reconciliation={identity ? {
                     assetName: label,
@@ -114,8 +116,10 @@ export function CustomLibraryFontDetails({ record, pending = false, onDelete, ow
                       await onManagedAssetReconciled?.(asset);
                     },
                   } : undefined}
-                  onAvailabilityChange={({ reconciled }) => {
-                    if (identity) updateResolvedAsset(identity, reconciled);
+                  onAvailabilityChange={(asset, result) => {
+                    const resolved = result.state === "available" || (result.state === "missing" && result.reconciled);
+                    if (identity) updateResolvedAsset(identity, resolved);
+                    onManagedAssetAvailabilityChange?.(asset, result);
                   }}
                 />
                 {resolveManagedFontStoragePath(face, ownerId) && onViewInStorage ? (

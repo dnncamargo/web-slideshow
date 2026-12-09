@@ -251,7 +251,7 @@ export function PresentationLibrary({
   const [customLibraryFileDeleteError, setCustomLibraryFileDeleteError] = useState<string | null>(null);
   const [storageUsageRefreshKey, setStorageUsageRefreshKey] = useState(0);
   const [storageLibraryRefreshFailed, setStorageLibraryRefreshFailed] = useState(false);
-  const [reconciledManagedAssetKeys, setReconciledManagedAssetKeys] = useState<Set<string>>(() => new Set());
+  const [resolvedManagedAssetKeys, setResolvedManagedAssetKeys] = useState<Set<string>>(() => new Set());
   const [storageUploadError, setStorageUploadError] = useState<string | null>(null);
   const [storageUploading, setStorageUploading] = useState(false);
   const [storageFocusPathname, setStorageFocusPathname] = useState<string | null>(null);
@@ -469,9 +469,18 @@ export function PresentationLibrary({
     }
   }, [customLibraryFileRepository, t]);
 
-  const handleManagedAssetReconciled = useCallback(async (asset: { pathname: string; storeId: string }) => {
+  const handleManagedAssetAvailabilityChange = useCallback((asset: { pathname: string; storeId: string }, result: { state: "available" | "missing" | "unknown"; storeId: string | null; reconciled: boolean }) => {
     const key = asset.storeId.toLowerCase() + ":" + asset.pathname;
-    setReconciledManagedAssetKeys((current) => new Set(current).add(key));
+    const resolved = result.state === "available" || (result.state === "missing" && result.reconciled);
+    setResolvedManagedAssetKeys((current) => {
+      const next = new Set(current);
+      if (resolved) next.add(key); else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const handleManagedAssetReconciled = useCallback(async (asset: { pathname: string; storeId: string }) => {
+    handleManagedAssetAvailabilityChange(asset, { state: "missing", storeId: asset.storeId, reconciled: true });
     setStorageLibraryRefreshFailed(false);
     const [filesRefreshed, fontsRefreshed] = await Promise.all([
       loadCustomLibraryFiles(),
@@ -479,7 +488,7 @@ export function PresentationLibrary({
     ]);
     setStorageLibraryRefreshFailed(!filesRefreshed || !fontsRefreshed);
     setStorageUsageRefreshKey((value) => value + 1);
-  }, [loadCustomLibraryFiles, loadCustomLibraryFonts]);
+  }, [handleManagedAssetAvailabilityChange, loadCustomLibraryFiles, loadCustomLibraryFonts]);
 
   useEffect(() => {
     if (destination !== "files" && destination !== "storage") return;
@@ -1757,6 +1766,7 @@ export function PresentationLibrary({
                 focusPathname={storageFocusPathname}
                 onFocusResolved={handleStorageFocusResolved}
                 onPhysicalDelete={() => setStorageUsageRefreshKey((value) => value + 1)}
+                onManagedAssetAvailabilityChange={handleManagedAssetAvailabilityChange}
                 onManagedAssetReconciled={handleManagedAssetReconciled}
               />
             ) : <>
@@ -1976,7 +1986,8 @@ export function PresentationLibrary({
                   onDelete={handleRequestCustomLibraryFontDelete}
                   ownerId={user?.uid ?? null}
                   onViewInStorage={handleViewFontInStorage}
-                  reconciledAssetKeys={reconciledManagedAssetKeys}
+                  resolvedAssetKeys={resolvedManagedAssetKeys}
+                  onManagedAssetAvailabilityChange={handleManagedAssetAvailabilityChange}
                   onManagedAssetReconciled={handleManagedAssetReconciled}
                 />
               )
