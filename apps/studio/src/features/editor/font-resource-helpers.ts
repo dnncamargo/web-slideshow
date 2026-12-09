@@ -10,7 +10,7 @@ export {
   normalizeFontFamily,
 } from "@/features/fonts/font-face-helpers";
 import { normalizeFontFamily } from "@/features/fonts/font-face-helpers";
-import { someElement } from "./element-tree";
+import { someElement, visitElements } from "./element-hierarchy";
 import { forEachPresentationAuthoringTree } from "./presentation-authoring-trees";
 
 export function presentationUsesFileResource(
@@ -34,6 +34,23 @@ export function presentationUsesFileResource(
     });
   });
   return used;
+}
+
+export function listPresentationFileResourceConsumers(
+  presentation: Presentation,
+  fileResourceId: string,
+): Array<{ id: string; type: "image" | "gallery" | "shape" | "scripted" }> {
+  const consumers: Array<{ id: string; type: "image" | "gallery" | "shape" | "scripted" }> = [];
+  forEachPresentationAuthoringTree(presentation, (elements) => visitElements(elements, (element) => {
+    const usesFile = (element.type === "image" && "fileResourceId" in element && element.fileResourceId === fileResourceId)
+      || (element.type === "gallery" && element.items.some((item) => "fileResourceId" in item && item.fileResourceId === fileResourceId))
+      || (element.type === "shape" && element.style?.fill?.type === "image" && "fileResourceId" in element.style.fill && element.style.fill.fileResourceId === fileResourceId)
+      || (element.type === "scripted" && element.resourceIds.includes(fileResourceId));
+    if (usesFile && (element.type === "image" || element.type === "gallery" || element.type === "shape" || element.type === "scripted")) {
+      consumers.push({ id: element.id, type: element.type });
+    }
+  }));
+  return consumers;
 }
 
 export function createFontResourceId(

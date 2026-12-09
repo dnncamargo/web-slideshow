@@ -7,9 +7,11 @@ import {
 
 import {
   addCustomLibraryFileToPresentation,
+  replaceManagedPresentationFileResource,
   removeCustomLibraryFileFromPresentation,
 } from "../src/features/custom-library/custom-library-file-apply";
 import type { CustomLibraryFileDraft, CustomLibraryFileRecord } from "../src/features/custom-library/custom-library-file";
+import { listPresentationFileResourceConsumers } from "../src/features/editor/font-resource-helpers";
 
 const librarySource = {
   assetId: "123e4567-e89b-12d3-a456-426614174000",
@@ -197,6 +199,99 @@ describe("addCustomLibraryFileToPresentation", () => {
     const result = addCustomLibraryFileToPresentation(original, record("record-a"));
     expect(result.kind).toBe("conflict");
     expect(result.presentation).toBe(original);
+  });
+});
+
+describe("replaceManagedPresentationFileResource", () => {
+  const current = {
+    id: "local-resource-id",
+    name: "Original image",
+    kind: "image" as const,
+    representation: "binary" as const,
+    contentType: "image/png" as const,
+    source: { type: "url" as const, url: "https://verified-store.public.blob.vercel-storage.com/users/user-1/assets/123e4567-e89b-42d3-a456-426614174000.png" },
+  };
+
+  it("preserves the local ID and returns compatible metadata and URL", () => {
+    const replacement = record("new-library-record", {
+      name: "Replacement image",
+      source: {
+        assetId: "223e4567-e89b-42d3-a456-426614174000",
+        storagePath: "users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        downloadUrl: "https://verified-store.public.blob.vercel-storage.com/users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        contentType: "image/png",
+        sizeBytes: 99,
+      },
+    });
+
+    expect(replaceManagedPresentationFileResource(current, replacement)).toEqual({
+      ...current,
+      name: "Replacement image",
+      source: { type: "url", url: replacement.file.source.downloadUrl },
+    });
+  });
+
+  it("keeps Image, Gallery, Shape and Scripted consumers linked to the same local ID", () => {
+    const source = PresentationSchema.parse({
+      schemaVersion: 1,
+      id: "presentation",
+      title: "Test",
+      resources: { files: [current] },
+      slides: [{
+        id: "slide",
+        title: "Slide",
+        elements: [
+          { id: "image", type: "image", hidden: false, alt: "", fit: "contain", fileResourceId: current.id },
+          { id: "gallery", type: "gallery", hidden: false, items: [{ alt: "", fileResourceId: current.id }] },
+          { id: "shape", type: "shape", hidden: false, geometry: { mode: "generated", generator: "triangle", config: { apexX: 50 } }, style: { fill: { type: "image", fileResourceId: current.id, fit: "contain" } } },
+          { id: "scripted", type: "scripted", hidden: false, title: "Script", html: "", css: "", script: "", ports: [], resourceIds: [current.id] },
+        ],
+      }],
+    });
+    const replacement = record("new-library-record", {
+      name: "Replacement image",
+      source: {
+        assetId: "223e4567-e89b-42d3-a456-426614174000",
+        storagePath: "users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        downloadUrl: "https://verified-store.public.blob.vercel-storage.com/users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.png",
+        contentType: "image/png", sizeBytes: 99,
+      },
+    });
+    const descriptor = replaceManagedPresentationFileResource(current, replacement);
+    if (!descriptor) throw new Error("replacement descriptor rejected");
+    const updated = PresentationSchema.parse({
+      ...source,
+      resources: { ...source.resources, files: [descriptor] },
+    });
+
+    expect(updated.resources?.files?.[0]?.id).toBe(current.id);
+    const consumerIds = updated.slides[0]?.elements.map((element) => {
+      if (element.type === "image") return "fileResourceId" in element ? element.fileResourceId : null;
+      if (element.type === "gallery") {
+        const item = element.items[0];
+        return item && "fileResourceId" in item ? item.fileResourceId : null;
+      }
+      if (element.type === "shape") {
+        const fill = element.style?.fill;
+        return fill?.type === "image" && "fileResourceId" in fill ? fill.fileResourceId : null;
+      }
+      return element.type === "scripted" ? element.resourceIds[0] : null;
+    });
+    expect(consumerIds).toEqual([current.id, current.id, current.id, current.id]);
+    expect(listPresentationFileResourceConsumers(updated, current.id)).toEqual([
+      { id: "image", type: "image" },
+      { id: "gallery", type: "gallery" },
+      { id: "shape", type: "shape" },
+      { id: "scripted", type: "scripted" },
+    ]);
+  });
+
+  it.each([
+    ["incompatible content type", record("jpeg", { source: { ...librarySource, assetId: "223e4567-e89b-42d3-a456-426614174000", storagePath: "users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.jpg", downloadUrl: "https://verified-store.public.blob.vercel-storage.com/users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.jpg", contentType: "image/jpeg" } })],
+    ["text resource", record("text", { representation: "text", kind: "text", source: { ...librarySource, assetId: "223e4567-e89b-42d3-a456-426614174000", storagePath: "users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.txt", downloadUrl: "https://verified-store.public.blob.vercel-storage.com/users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.txt", contentType: "text/plain" } })],
+    ["unmanaged URL", record("unmanaged", { source: { ...librarySource, storagePath: "users/user-1/assets/223e4567-e89b-42d3-a456-426614174000.png", downloadUrl: "https://example.com/file.png" } })],
+  ])("rejects %s", (_label, candidate) => {
+    expect(replaceManagedPresentationFileResource(current, candidate)).toBeNull();
   });
 });
 
