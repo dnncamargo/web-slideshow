@@ -428,23 +428,24 @@ async function reserveMissingAssetReconciliation(
   const firestore = db();
   return firestore.runTransaction(async (transaction) => {
     const controlSnapshot = await transaction.get(controlRef);
-    if (!controlSnapshot.exists) throw new ManagedAssetControlError("not_found");
-    const current = parseControl(controlSnapshot.data(), storagePath);
+    // Assets uploaded before a control record was needed have no control document.
+    // Treat that absence as an unprotected active asset, then create the same
+    // reservation barrier used for assets with explicit control metadata.
+    const current = controlSnapshot.exists ? parseControl(controlSnapshot.data(), storagePath) : null;
     if (current?.state === "deleted") return { operationId: current.deleteOperationId ?? operationId, attemptId, alreadyReconciled: true };
-    if (!current) throw new ManagedAssetControlError("not_found");
-    if (current.protected) throw new ManagedAssetControlError("protected");
+    if (current?.protected) throw new ManagedAssetControlError("protected");
 
     let reservedOperationId = operationId;
-    if (current.state === "deleting") {
+    if (current?.state === "deleting") {
       if (current.deleteLeaseExpiresAt instanceof Timestamp && current.deleteLeaseExpiresAt.toMillis() > Date.now()) {
         throw new ManagedAssetControlError("deletion_in_progress");
       }
       if (!current.deleteOperationId) throw new ManagedAssetControlError("identity_conflict");
       reservedOperationId = current.deleteOperationId;
-    } else if (current.state === "delete_failed") {
+    } else if (current?.state === "delete_failed") {
       if (!current.deleteOperationId) throw new ManagedAssetControlError("identity_conflict");
       reservedOperationId = current.deleteOperationId;
-    } else if (current.state !== "active" || current.deleteAttemptId || current.deleteOperationId || current.deleteLeaseExpiresAt) {
+    } else if (current && (current.state !== "active" || current.deleteAttemptId || current.deleteOperationId || current.deleteLeaseExpiresAt)) {
       throw new ManagedAssetControlError("deletion_in_progress");
     }
 
@@ -466,6 +467,8 @@ async function reserveMissingAssetReconciliation(
 
     transaction.set(controlRef, {
       ...current,
+      storagePath,
+      protected: current?.protected ?? false,
       state: "deleting",
       deleteAttemptId: attemptId,
       deleteOperationId: reservedOperationId,
