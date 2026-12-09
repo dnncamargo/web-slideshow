@@ -132,7 +132,7 @@ export async function updateCustomLibraryFont(uid: string, id: string, input: un
   });
 }
 
-async function assertManagedFontFaceReconciled(
+async function assertManagedFontFaceSafeToDelete(
   transaction: FirebaseFirestore.Transaction,
   uid: string,
   face: CustomLibraryFontFace,
@@ -158,7 +158,7 @@ async function assertManagedFontFaceReconciled(
   try {
     const physical = await head(identity.pathname, { storeId: configuredStoreId });
     if (physical.pathname !== identity.pathname) throw new CustomLibraryFontWriteError("managed_face_removal_denied");
-    throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+    return;
   } catch (error) {
     if (error instanceof CustomLibraryFontWriteError) throw error;
     if (!(error instanceof BlobNotFoundError)) throw new CustomLibraryFontWriteError("unverified_managed_face");
@@ -182,7 +182,7 @@ export async function deleteCustomLibraryFont(uid: string, id: string): Promise<
     const font = parseFont(snapshot.data());
     for (const face of font.faces) {
       if (fontFaceRemovalSafety(face, uid) === "removable") continue;
-      await assertManagedFontFaceReconciled(transaction, uid, face);
+      await assertManagedFontFaceSafeToDelete(transaction, uid, face);
     }
     transaction.delete(ref);
   });

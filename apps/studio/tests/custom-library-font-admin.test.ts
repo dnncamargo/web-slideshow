@@ -116,14 +116,23 @@ describe("authoritative Custom Library font writes", () => {
     expect(documents.has("resolved-family")).toBe(false);
   });
 
-  it("refuses managed family deletion if the Blob has reappeared after reconciliation", async () => {
-    documents.set("reappeared-family", { family: "Inter", faces: [managedFace] });
-    documents.set(uuid + ".woff2", {
-      storagePath: "users/font-owner/assets/" + uuid + ".woff2", protected: false, state: "deleted", deletedStoreId: "store",
-    });
+  it("allows deleting an available managed face without a reconciliation tombstone", async () => {
+    documents.set("available-family", { family: "Inter", faces: [managedFace] });
     head.mockResolvedValueOnce({ pathname: "users/font-owner/assets/" + uuid + ".woff2" });
-    await expect(deleteCustomLibraryFont("font-owner", "reappeared-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
-    expect(documents.has("reappeared-family")).toBe(true);
+    await expect(deleteCustomLibraryFont("font-owner", "available-family")).resolves.toBeUndefined();
+    expect(documents.has("available-family")).toBe(false);
+  });
+
+  it("still blocks a family when one managed face is missing but not reconciled", async () => {
+    const secondId = "223e4567-e89b-42d3-a456-426614174001";
+    const secondUrl = "https://store.public.blob.vercel-storage.com/users/font-owner/assets/" + secondId + ".woff2";
+    documents.set("partially-missing-family", { family: "Inter", faces: [managedFace, {
+      source: { type: "url", url: secondUrl, format: "woff2" },
+      provenance: { kind: "managed-upload", assetId: secondId },
+    }] });
+    head.mockResolvedValueOnce({ pathname: "users/font-owner/assets/" + uuid + ".woff2" });
+    await expect(deleteCustomLibraryFont("font-owner", "partially-missing-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
+    expect(documents.has("partially-missing-family")).toBe(true);
   });
 
   it("denies managed family deletion when its tombstone belongs to another Store", async () => {

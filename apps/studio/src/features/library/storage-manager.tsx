@@ -223,10 +223,11 @@ export interface StorageManagerProps {
   focusPathname: string | null;
   onFocusResolved: (pathname: string) => void;
   onPhysicalDelete: () => void;
+  onManagedAssetAvailabilityChange?: (asset: { pathname: string; storeId: string }, result: { state: "available" | "missing" | "unknown"; storeId: string | null; reconciled: boolean }) => void;
   onManagedAssetReconciled: (asset: { pathname: string; storeId: string }) => void | Promise<void>;
 }
 
-export function StorageManager({ files, fonts, uploading, uploadError, libraryRefreshFailed, usageRefreshKey, focusPathname, onFocusResolved, onPhysicalDelete, onManagedAssetReconciled }: StorageManagerProps) {
+export function StorageManager({ files, fonts, uploading, uploadError, libraryRefreshFailed, usageRefreshKey, focusPathname, onFocusResolved, onPhysicalDelete, onManagedAssetAvailabilityChange, onManagedAssetReconciled }: StorageManagerProps) {
   const { user } = useStudioAuth();
   const { locale, t } = useStudioI18n();
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -651,6 +652,7 @@ export function StorageManager({ files, fonts, uploading, uploadError, libraryRe
                 expectedStoreId={asset.storeId}
                 compact
                 reconciliation={{ assetName: asset.label, associations: asset.associations, onComplete: onManagedAssetReconciled }}
+                onAvailabilityChange={(identity, result) => onManagedAssetAvailabilityChange?.(identity, result)}
               />
             </li>)}
           </ul>

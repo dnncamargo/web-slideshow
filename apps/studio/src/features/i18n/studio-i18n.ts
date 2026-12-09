@@ -1414,7 +1414,7 @@ const englishMessages = {
   "customLibrary.fontDetails.faceList": "Faces",
   "customLibrary.fontDetails.viewInStorage": "View in Storage",
   "customLibrary.fontDetails.storageUnavailable": "Physical Storage identity unavailable",
-  "customLibrary.fontDetails.managedRemovalBlocked": "Resolve every missing uploaded face using Reconcile missing asset. Delete font becomes available when all managed faces in this family are resolved.",
+  "customLibrary.fontDetails.managedRemovalBlocked": "Reconcile each missing uploaded face. Delete font becomes available when every managed face is available or reconciled as missing.",
   "customLibrary.fontDetails.delete": "Delete font",
   "customLibrary.fontDelete.title": "Delete Custom Library font?",
   "customLibrary.fontDelete.body": "Delete \"{family}\" from Custom Library? Presentations that already copied this font are not affected.",
