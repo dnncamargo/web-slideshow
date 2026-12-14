@@ -141,6 +141,7 @@ vi.mock("../src/features/custom-library/custom-library-font-schema", () => ({
 
 import { BlobNotFoundError } from "@vercel/blob";
 import { Timestamp } from "firebase-admin/firestore";
+import { deleteCustomLibraryFont } from "../src/features/persistence/custom-library-font-admin";
 import {
   deleteManagedAsset,
   ManagedAssetControlError,
@@ -199,6 +200,31 @@ beforeEach(() => {
 });
 
 describe("managed asset controls", () => {
+  it("deletes a managed font through the real deleteManagedAsset control flow", async () => {
+    const fontId = "integrated-font";
+    const fontAssetId = "323e4567-e89b-42d3-a456-426614174002";
+    const fontStoragePath = `users/${owner}/assets/${fontAssetId}.woff2`;
+    const fontUrl = `https://test-store.public.blob.vercel-storage.com/${fontStoragePath}`;
+    state.head.mockReset();
+    state.head.mockResolvedValueOnce({ ...physical, pathname: fontStoragePath, url: fontUrl });
+    state.head.mockRejectedValueOnce(new BlobNotFoundError());
+    const fontDocumentPath = `users/${owner}/customLibraryFonts/${fontId}`;
+    state.documents.set(fontDocumentPath, {
+      family: "Integrated Sans",
+      faces: [{
+        source: { type: "url", url: fontUrl, format: "woff2" },
+        provenance: { kind: "managed-upload", assetId: fontAssetId },
+      }],
+    });
+
+    await expect(deleteCustomLibraryFont(owner, fontId)).resolves.toBeUndefined();
+
+    expect(state.del).toHaveBeenCalledWith(fontStoragePath, { storeId: "test-store" });
+    expect(state.hasPhysical).toBe(false);
+    expect(state.documents.has(fontDocumentPath)).toBe(false);
+    expect((await readManagedAssetControl(owner, fontStoragePath))?.state).toBe("deleted");
+  });
+
   it("accepts exact owner paths for modern UUID and legacy extensionless objects", () => {
     expect(validateManagedAssetPath(owner, path)).toBe("123e4567-e89b-42d3-a456-426614174000.png");
     expect(validateManagedAssetPath(owner, `users/${owner}/assets/legacy-object`)).toBe("legacy-object");
@@ -284,6 +310,29 @@ describe("managed asset controls", () => {
     expect(state.documents.get(`users/${owner}/managedAssets/223e4567-e89b-42d3-a456-426614174000`)?.state).toBe("complete");
     await expect(deleteManagedAsset(owner, path)).resolves.toEqual({ alreadyMissing: true });
     expect(state.del).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["another Store", "other-store", "store_mismatch"],
+    ["missing Store identity", undefined, "identity_conflict"],
+    ["invalid Store identity", "invalid_store!", "identity_conflict"],
+  ] as const)("rejects an absent Blob with a deleted tombstone from %s", async (_label, deletedStoreId, code) => {
+    state.hasPhysical = false;
+    state.documents.set(controlPath, {
+      storagePath: path, protected: false, state: "deleted", deletedStoreId,
+    });
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.documents.get(controlPath)?.deletedStoreId).toBe(deletedStoreId);
+  });
+
+  it("refuses a physically reappeared Blob when its control is terminally deleted", async () => {
+    state.documents.set(controlPath, {
+      storagePath: path, protected: false, state: "deleted", deletedStoreId: "test-store",
+    });
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "already_deleted" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
   });
 
   it("fails safely when a second valid Font family shares the requested Blob", async () => {
