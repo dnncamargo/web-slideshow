@@ -1,15 +1,14 @@
-import type { CustomLibraryFileRecord } from "../custom-library/custom-library-file";
 import {
   getEffectiveManagedAssetStoreId,
   isValidManagedAssetInventoryCursor,
   listManagedAssetInventoryPage,
 } from "./managed-asset-inventory";
 import { listManagedAssetIntentRecords } from "./managed-asset-intents";
-import { projectManagedAssetLibraryFiles } from "./managed-asset-library-file-projection";
+import { projectManagedAssetLibraryFiles, type ProjectedManagedAssetLibraryFileRecord } from "./managed-asset-library-file-projection";
 
 export interface ManagedAssetLibraryFilePage {
   scope: "owner";
-  records: CustomLibraryFileRecord[];
+  records: ProjectedManagedAssetLibraryFileRecord[];
   hasMore: boolean;
   cursor?: string;
 }

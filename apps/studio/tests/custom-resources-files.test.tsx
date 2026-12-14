@@ -322,6 +322,73 @@ describe("Custom Resources Files", () => {
     expect(container.querySelector("[data-presentation-file-row]")?.textContent).toContain("existing.png");
   });
 
+  it("uses the current managed alias in the chooser and existing presentation rows without rewriting the document", async () => {
+    const id = "123e4567-e89b-42d3-a456-426614174003";
+    const storagePath = `users/owner-1/assets/${id}.png`;
+    const url = `https://verified-store.public.blob.vercel-storage.com/${storagePath}`;
+    const renamed: CustomLibraryFileRecord = {
+      id,
+      file: {
+        name: "Current storage alias.png",
+        kind: "image",
+        representation: "binary",
+        source: { assetId: id, storagePath, downloadUrl: url, contentType: "image/png", sizeBytes: 20 },
+      },
+    };
+    const descriptor: PresentationFileResource = {
+      id: `file-${id}`,
+      name: "Old presentation name.png",
+      kind: "image",
+      representation: "binary",
+      contentType: "image/png",
+      source: { type: "url", url },
+    };
+    const onAdd = vi.fn(async () => "added" as const);
+    const container = renderWorkspace({
+      fileRepository: repository([]),
+      listManagedAssetLibraryFiles: async () => [{ ...renamed, managedAssetDisplayName: renamed.file.name }],
+      files: [descriptor],
+      onAdd,
+    });
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "+ Add file");
+    await act(async () => open?.click());
+    await flush();
+
+    expect(container.querySelector("[data-presentation-file-row] strong")?.textContent).toBe("Current storage alias.png");
+    expect(container.querySelector<HTMLButtonElement>("[aria-label='Add Current storage alias.png']")).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>("[aria-label='Add Current storage alias.png']")?.disabled).toBe(true);
+    expect(container.textContent).toContain("Already added");
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(descriptor.name).toBe("Old presentation name.png");
+  });
+
+  it("adds a newly renamed managed file with the current alias as its initial name", async () => {
+    const id = "123e4567-e89b-42d3-a456-426614174004";
+    const storagePath = `users/owner-1/assets/${id}.png`;
+    const url = `https://verified-store.public.blob.vercel-storage.com/${storagePath}`;
+    const renamed: CustomLibraryFileRecord = {
+      id,
+      file: {
+        name: "Current storage alias.png",
+        kind: "image",
+        representation: "binary",
+        source: { assetId: id, storagePath, downloadUrl: url, contentType: "image/png", sizeBytes: 20 },
+      },
+    };
+    const onAdd = vi.fn(async () => "added" as const);
+    const container = renderWorkspace({
+      fileRepository: repository([]),
+      listManagedAssetLibraryFiles: async () => [{ ...renamed, managedAssetDisplayName: renamed.file.name }],
+      files: [],
+      onAdd,
+    });
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "+ Add file");
+    await act(async () => open?.click());
+    await flush();
+    await act(async () => container.querySelector<HTMLButtonElement>("[aria-label='Add Current storage alias.png']")?.click());
+    expect(onAdd).toHaveBeenCalledWith(renamed);
+  });
+
   it("renders presentation-owned files with canonical metadata and removes by local ID", async () => {
     const onRemove = vi.fn();
     const fileRepository = repository([]);

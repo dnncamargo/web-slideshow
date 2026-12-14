@@ -36,7 +36,7 @@ import type { CustomLibraryFileRepository } from "@/features/custom-library/cust
 import { getDefaultCustomLibraryPaletteRepository } from "@/features/persistence/custom-library-palette-repository-instance";
 import { getDefaultCustomLibraryFontRepository } from "@/features/persistence/custom-library-font-repository-instance";
 import { getDefaultCustomLibraryFileRepository } from "@/features/persistence/custom-library-file-repository-instance";
-import { preserveManagedAssetLibraryFileRecords } from "@/features/persistence/managed-asset-library-file-projection";
+import { preserveManagedAssetLibraryFileRecords, type ProjectedManagedAssetLibraryFileRecord } from "@/features/persistence/managed-asset-library-file-projection";
 import { readAbsoluteNumber } from "../inspector/inspector-helpers";
 import { ElementTypographyFields, type CoreTypographyProperty } from "../inspector/sections/element-typography-control";
 import { ColorControl } from "../inspector/sections/color-control";
@@ -63,7 +63,7 @@ interface CustomResourcesWorkspaceProps {
   customLibraryPaletteRepository?: CustomLibraryPaletteRepository;
   customLibraryFontRepository?: CustomLibraryFontRepository;
   customLibraryFileRepository?: CustomLibraryFileRepository;
-  listManagedAssetLibraryFiles?: () => Promise<CustomLibraryFileRecord[]>;
+  listManagedAssetLibraryFiles?: () => Promise<ProjectedManagedAssetLibraryFileRecord[]>;
   presentationColors: readonly PresentationPaletteColor[];
   presentationFonts: readonly FontResource[];
   presentationFiles?: readonly PresentationFileResource[];
@@ -590,7 +590,7 @@ export function CustomResourcesWorkspace({
             <InspectorSection title={t("customResources.files")} count={presentationFiles.length} open={resourceSections.presentationFiles} onOpenChange={(open) => onResourceSectionChange("presentationFiles", open)}>
             {presentationFiles.length === 0 ? <p className={styles.status}>{t("customResources.noPresentationFiles")}</p> : null}
             <div className={styles.localFontList} data-presentation-files>
-              {presentationFiles.map((file) => <LocalPresentationFileRow key={file.id} file={file} consumers={presentation ? listPresentationFileResourceConsumers(presentation, file.id) : []} replacementRecords={fileLoadState.kind === "ready" ? fileLoadState.records : []} onReplace={onReplacePresentationFile} inUse={isPresentationFileInUse(file.id)} active={activePresentationTextFileId === file.id} textEditingDirty={textEditingDirty} onEdit={onEditPresentationFile} onRemove={onRemovePresentationFile} />)}
+              {presentationFiles.map((file) => <LocalPresentationFileRow key={file.id} file={file} displayName={resolveManagedAssetPresentationFileName(file, fileLoadState.kind === "ready" ? fileLoadState.records : [])} consumers={presentation ? listPresentationFileResourceConsumers(presentation, file.id) : []} replacementRecords={fileLoadState.kind === "ready" ? fileLoadState.records : []} onReplace={onReplacePresentationFile} inUse={isPresentationFileInUse(file.id)} active={activePresentationTextFileId === file.id} textEditingDirty={textEditingDirty} onEdit={onEditPresentationFile} onRemove={onRemovePresentationFile} />)}
             </div>
             <span className={styles.colorCount}>{t(presentationFiles.length === 1 ? "customResources.fileCountOne" : "customResources.fileCountMany", { count: presentationFiles.length })}</span>
             <button
@@ -1950,8 +1950,23 @@ function MasterFileChooser({
   </div>;
 }
 
+function resolveManagedAssetPresentationFileName(
+  file: PresentationFileResource,
+  records: readonly CustomLibraryFileRecord[],
+): string {
+  const identity = presentationFileAvailabilityIdentity(file);
+  if (!identity) return file.name;
+  const match = records.find((record) => {
+    const libraryIdentity = customLibraryFileAvailabilityIdentity(record);
+    return libraryIdentity !== null && libraryIdentity.storeId === identity.storeId &&
+      libraryIdentity.storagePath === identity.storagePath;
+  });
+  return match?.file.name ?? file.name;
+}
+
 function LocalPresentationFileRow({
   file,
+  displayName,
   consumers,
   replacementRecords,
   onReplace,
@@ -1962,6 +1977,7 @@ function LocalPresentationFileRow({
   onRemove,
 }: {
   file: PresentationFileResource;
+  displayName: string;
   consumers: readonly { id: string; type: "image" | "gallery" | "shape" | "scripted" }[];
   replacementRecords: readonly CustomLibraryFileRecord[];
   onReplace: (id: string, expectedUrl: string, record: CustomLibraryFileRecord) => Promise<boolean>;
@@ -1975,7 +1991,7 @@ function LocalPresentationFileRow({
 
   return <div className={styles.resourceItem} data-presentation-file-row>
     <div className={styles.resourceItemDetailsStack}>
-      <strong>{file.name}</strong>
+      <strong>{displayName}</strong>
       <span className={styles.masterPaletteCount}>{t(`customLibrary.file.kind.${file.kind}`)} · {file.contentType}{inUse ? ` · ${t("customResources.inUse")}` : ""}</span>
       {consumers.length > 0 ? <small data-presentation-file-consumers>{t("managedAssetAvailability.usedBy")}: {consumers.map((consumer) => `${consumer.type} · ${consumer.id}`).join(", ")}</small> : null}
       {file.representation === "binary" ? <ManagedAssetAvailabilityControl pathname={presentationFileAvailabilityIdentity(file)?.storagePath ?? null} expectedStoreId={presentationFileAvailabilityIdentity(file)?.storeId ?? null} compact replacement={{ file, records: replacementRecords, onReplace }} /> : null}
@@ -1986,14 +2002,14 @@ function LocalPresentationFileRow({
           type="button"
           className={styles.resourceAction}
           data-resource-action="edit"
-          aria-label={`${t("customResources.edit")} ${file.name}`}
+          aria-label={`${t("customResources.edit")} ${displayName}`}
           disabled={active || textEditingDirty}
           onClick={() => onEdit(file.id)}
         >
           {t("customResources.edit")}
         </button>
       ) : null}
-      <button type="button" className={styles.resourceIconAction} data-resource-action="remove" aria-label={t("customResources.removePresentationFile", { name: file.name })} disabled={inUse || active} onClick={() => onRemove(file.id)}>×</button>
+      <button type="button" className={styles.resourceIconAction} data-resource-action="remove" aria-label={t("customResources.removePresentationFile", { name: displayName })} disabled={inUse || active} onClick={() => onRemove(file.id)}>×</button>
     </div>
   </div>;
 }
