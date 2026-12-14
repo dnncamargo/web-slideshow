@@ -90,6 +90,11 @@ async function flush(): Promise<void> {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
 
+function setSearchValue(input: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 describe("Custom Resources Files", () => {
   let root: Root | undefined;
 
@@ -387,6 +392,101 @@ describe("Custom Resources Files", () => {
     await flush();
     await act(async () => container.querySelector<HTMLButtonElement>("[aria-label='Add Current storage alias.png']")?.click());
     expect(onAdd).toHaveBeenCalledWith(renamed);
+  });
+
+  it("searches the displayed managed alias, restores results on clear, and resets when reopened", async () => {
+    const id = "123e4567-e89b-42d3-a456-426614174005";
+    const storagePath = `users/owner-1/assets/${id}.txt`;
+    const url = `https://verified-store.public.blob.vercel-storage.com/${storagePath}`;
+    const oldRecord: CustomLibraryFileRecord = {
+      id,
+      file: {
+        name: "original-notes.txt",
+        kind: "text",
+        representation: "text",
+        source: { assetId: id, storagePath, downloadUrl: url, contentType: "text/plain", sizeBytes: 20 },
+      },
+    };
+    const aliasRecord: CustomLibraryFileRecord = {
+      ...oldRecord,
+      file: { ...oldRecord.file, name: "Quarterly Report.txt" },
+    };
+    const otherId = "123e4567-e89b-42d3-a456-426614174006";
+    const otherPath = `users/owner-1/assets/${otherId}.csv`;
+    const otherRecord: CustomLibraryFileRecord = {
+      id: otherId,
+      file: {
+        name: "Meeting agenda.csv",
+        kind: "structured-data",
+        representation: "text",
+        source: {
+          assetId: otherId,
+          storagePath: otherPath,
+          downloadUrl: `https://verified-store.public.blob.vercel-storage.com/${otherPath}`,
+          contentType: "text/csv",
+          sizeBytes: 40,
+        },
+      },
+    };
+    const localFile: PresentationFileResource = {
+      id: `file-${id}`,
+      name: "local-preserved-name.txt",
+      kind: "text",
+      representation: "text",
+      contentType: "text/plain",
+      source: { type: "text", content: "local copy" },
+    };
+    const fileRepository = repository([oldRecord]);
+    const listManagedAssetLibraryFiles = async () => [
+      { ...aliasRecord, managedAssetDisplayName: aliasRecord.file.name },
+      otherRecord,
+    ];
+    const container = renderWorkspace({
+      fileRepository,
+      listManagedAssetLibraryFiles,
+      files: [localFile],
+    });
+    await flush();
+    expect(container.querySelector("input[type='search'][aria-label='Search Custom Library files']")).toBeNull();
+
+    const openFonts = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "+ Add font");
+    await act(async () => openFonts?.click());
+    const fontSearch = container.querySelector<HTMLInputElement>("input[type='search'][aria-label='Search Custom Library fonts']");
+    expect(fontSearch).not.toBeNull();
+    await act(async () => { if (fontSearch) setSearchValue(fontSearch, "independent font query"); });
+
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "+ Add file");
+    await act(async () => open?.click());
+    await flush();
+    const search = container.querySelector<HTMLInputElement>("input[type='search'][aria-label='Search Custom Library files']");
+    const close = search?.previousElementSibling as HTMLButtonElement | null | undefined;
+    expect(search?.placeholder).toBe("Search files…");
+    expect(close?.textContent).toBe("Close");
+    expect(close?.nextElementSibling).toBe(search);
+    expect(fontSearch?.value).toBe("independent font query");
+    expect(search?.value).toBe("");
+    expect(container.querySelectorAll("[data-custom-resource-file]")).toHaveLength(2);
+
+    await act(async () => { if (search) setSearchValue(search, "rEpOrT"); });
+    expect(container.querySelectorAll("[data-custom-resource-file]")).toHaveLength(1);
+    expect(container.querySelector("[data-custom-resource-file] strong")?.textContent).toBe("Quarterly Report.txt");
+    expect(container.querySelector("[data-presentation-file-row] strong")?.textContent).toBe("local-preserved-name.txt");
+
+    await act(async () => { if (search) setSearchValue(search, "no-match"); });
+    expect(container.textContent).toContain("No files match your search.");
+    expect(container.textContent).not.toContain("No Library files.");
+    expect(container.querySelector("[data-presentation-file-row]")).not.toBeNull();
+
+    await act(async () => { if (search) setSearchValue(search, ""); });
+    expect(container.querySelectorAll("[data-custom-resource-file]")).toHaveLength(2);
+    expect(container.querySelector("[data-custom-resource-file] strong")?.textContent).toBe("Quarterly Report.txt");
+    await act(async () => close?.click());
+    expect(container.querySelector("input[type='search'][aria-label='Search Custom Library files']")).toBeNull();
+    expect(fontSearch?.value).toBe("independent font query");
+    const reopen = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "+ Add file");
+    await act(async () => reopen?.click());
+    expect(container.querySelector<HTMLInputElement>("input[type='search'][aria-label='Search Custom Library files']")?.value).toBe("");
+    expect(container.querySelectorAll("[data-custom-resource-file]")).toHaveLength(2);
   });
 
   it("renders presentation-owned files with canonical metadata and removes by local ID", async () => {

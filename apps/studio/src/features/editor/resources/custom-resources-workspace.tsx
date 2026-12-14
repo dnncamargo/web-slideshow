@@ -322,6 +322,8 @@ export function CustomResourcesWorkspace({
   const fileRequestRevisionRef = useRef(0);
   const [fontChooserOpen, setFontChooserOpen] = useState(false);
   const [fileChooserOpen, setFileChooserOpen] = useState(false);
+  const [fontSearchQuery, setFontSearchQuery] = useState("");
+  const [fileSearchQuery, setFileSearchQuery] = useState("");
   const [fontFeedback, setFontFeedback] = useState<{ kind: CustomLibraryFontAddKind; family: string; count: number } | null>(null);
   const [fileFeedback, setFileFeedback] = useState<{ kind: CustomLibraryFileAddOutcome; name: string } | null>(null);
   const [addingFileId, setAddingFileId] = useState<string | null>(null);
@@ -464,24 +466,26 @@ export function CustomResourcesWorkspace({
           </InspectorSection>
           <InspectorSection title={t("customResources.fonts")} open={resourceSections.libraryFonts} onOpenChange={(open) => onResourceSectionChange("libraryFonts", open)}>
             <div className={styles.group}>
-              <div className={styles.groupHeader}>
-                <button type="button" className={styles.resourceAction} onClick={() => setFontChooserOpen((open) => !open)}>
+              <div className={`${styles.groupHeader} ${styles.libraryChooserHeader}`}>
+                <button type="button" className={styles.resourceAction} onClick={() => { setFontSearchQuery(""); setFontChooserOpen((open) => !open); }}>
                   {fontChooserOpen ? t("customResources.close") : t("customResources.addFont")}
                 </button>
+                {fontChooserOpen ? <input type="search" className={styles.libraryChooserSearch} aria-label={t("customResources.searchFontsLabel")} placeholder={t("customResources.searchFontsPlaceholder")} value={fontSearchQuery} onChange={(event) => setFontSearchQuery(event.target.value)} /> : null}
               </div>
               {fontFeedback ? <p className={styles.status} role={fontFeedback.kind === "conflict" ? "alert" : undefined}>{fontFeedback.kind === "added" ? t("customResources.fontAdded", { family: fontFeedback.family }) : fontFeedback.kind === "merged" ? t("customResources.fontMerged", { count: fontFeedback.count ?? 0, family: fontFeedback.family }) : fontFeedback.kind === "unchanged" ? t("customResources.fontUnchanged", { family: fontFeedback.family }) : t("customResources.fontConflict", { family: fontFeedback.family })}</p> : null}
-              {fontChooserOpen ? <MasterFontChooser loadState={fontLoadState} presentationFonts={presentationFonts} onRetry={loadFonts} onAdd={addLibraryFont} /> : null}
+              {fontChooserOpen ? <MasterFontChooser loadState={fontLoadState} presentationFonts={presentationFonts} searchQuery={fontSearchQuery} onRetry={loadFonts} onAdd={addLibraryFont} /> : null}
             </div>
           </InspectorSection>
           <InspectorSection title={t("customResources.files")} open={resourceSections.libraryFiles} onOpenChange={(open) => onResourceSectionChange("libraryFiles", open)}>
             <div className={styles.group}>
-              <div className={styles.groupHeader}>
-                <button type="button" className={styles.resourceAction} onClick={() => setFileChooserOpen((open) => !open)}>
+              <div className={`${styles.groupHeader} ${styles.libraryChooserHeader}`}>
+                <button type="button" className={styles.resourceAction} onClick={() => { setFileSearchQuery(""); setFileChooserOpen((open) => !open); }}>
                   {fileChooserOpen ? t("customResources.close") : t("customResources.addFile")}
                 </button>
+                {fileChooserOpen ? <input type="search" className={styles.libraryChooserSearch} aria-label={t("customResources.searchFilesLabel")} placeholder={t("customResources.searchFilesPlaceholder")} value={fileSearchQuery} onChange={(event) => setFileSearchQuery(event.target.value)} /> : null}
               </div>
               {fileFeedback ? <p className={styles.status} role={fileFeedback.kind === "added" || fileFeedback.kind === "unchanged" ? undefined : "alert"}>{fileFeedback.kind === "added" ? t("customResources.fileAdded", { name: fileFeedback.name }) : fileFeedback.kind === "unchanged" ? t("customResources.fileAlreadyAdded", { name: fileFeedback.name }) : fileFeedback.kind === "load-error" ? t("customResources.fileContentLoadFailed") : t("customResources.fileAddFailed", { name: fileFeedback.name })}</p> : null}
-              {fileChooserOpen ? <MasterFileChooser loadState={fileLoadState} presentationFiles={presentationFiles} onRetry={loadFiles} onAdd={(file) => void addLibraryFile(file)} addingFileId={addingFileId} /> : null}
+              {fileChooserOpen ? <MasterFileChooser loadState={fileLoadState} presentationFiles={presentationFiles} searchQuery={fileSearchQuery} onRetry={loadFiles} onAdd={(file) => void addLibraryFile(file)} addingFileId={addingFileId} /> : null}
             </div>
           </InspectorSection>
         </section>
@@ -1854,11 +1858,13 @@ function MasterPaletteChooser({
 function MasterFontChooser({
   loadState,
   presentationFonts,
+  searchQuery,
   onRetry,
   onAdd,
 }: {
   loadState: FontLoadState;
   presentationFonts: readonly FontResource[];
+  searchQuery: string;
   onRetry: () => void;
   onAdd: (font: CustomLibraryFontDraft) => void;
 }) {
@@ -1867,9 +1873,14 @@ function MasterFontChooser({
   if (loadState.kind === "loading") return <p className={styles.status}>{t("customResources.loadingFonts")}</p>;
   if (loadState.kind === "error") return <div className={styles.statusGroup}><p className={styles.status} role="alert">{t("customResources.fontLoadFailed")}</p><button type="button" className={styles.resourceAction} onClick={onRetry}>{t("customResources.retry")}</button></div>;
   if (loadState.records.length === 0) return <p className={styles.status}>{t("customResources.noLibraryFonts")}</p>;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchingRecords = normalizedQuery
+    ? loadState.records.filter(({ font }) => font.family.toLowerCase().includes(normalizedQuery))
+    : loadState.records;
+  if (matchingRecords.length === 0) return <p className={styles.status}>{t("customResources.noMatchingLibraryFonts")}</p>;
 
   return <div className={styles.masterFontList}>
-    {loadState.records.map(({ id, font }) => {
+    {matchingRecords.map(({ id, font }) => {
       const alreadyAdded = isLibraryFontFullyAdded(font, presentationFonts);
       return <div key={id} className={styles.resourceItem} data-custom-resource-font={id}>
       <div className={styles.resourceItemDetailsStack}>
@@ -1919,12 +1930,14 @@ function LocalPresentationFontRow({
 function MasterFileChooser({
   loadState,
   presentationFiles,
+  searchQuery,
   onRetry,
   onAdd,
   addingFileId,
 }: {
   loadState: FileLoadState;
   presentationFiles: readonly PresentationFileResource[];
+  searchQuery: string;
   onRetry: () => void;
   onAdd: (record: CustomLibraryFileRecord) => void;
   addingFileId: string | null;
@@ -1935,9 +1948,14 @@ function MasterFileChooser({
   if (loadState.kind === "error") return <div className={styles.statusGroup}><p className={styles.status} role="alert">{t("customResources.fileLoadFailed")}</p><button type="button" className={styles.resourceAction} onClick={onRetry}>{t("customResources.retry")}</button></div>;
   const nonFontRecords = loadState.records.filter((record) => record.file.kind !== "font");
   if (nonFontRecords.length === 0) return <p className={styles.status}>{t("customResources.noLibraryFiles")}</p>;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchingRecords = normalizedQuery
+    ? nonFontRecords.filter((record) => record.file.name.toLowerCase().includes(normalizedQuery))
+    : nonFontRecords;
+  if (matchingRecords.length === 0) return <p className={styles.status}>{t("customResources.noMatchingLibraryFiles")}</p>;
 
   return <div className={styles.masterFontList}>
-    {nonFontRecords.map((record) => {
+    {matchingRecords.map((record) => {
       const alreadyAdded = presentationFiles.some((file) => file.id === getCustomLibraryFileResourceId(record.id));
       return <div key={record.id} className={styles.resourceItem} data-custom-resource-file>
       <div className={styles.resourceItemDetailsStack}>

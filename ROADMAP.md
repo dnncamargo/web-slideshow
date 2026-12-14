@@ -941,6 +941,7 @@ P12   UX / Properties refinement                            ✅
        Storage lifecycle consolidation (#253)                 ✅
        Logical Storage rename (#254)                          ✅
        Restore verified Files from managed inventory (#255)   ✅
+       Inline Custom Resources search for Fonts and Files     ✅
        Font upload boundary + availability safeguards (#264) ✅
        Library-thumbnail FontResource rendering              ✅
        Structured source editor + Shape path/SVG authoring    ✅

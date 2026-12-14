@@ -473,6 +473,35 @@
   gap: var(--ps-ui-space-8);
 }
 
+.libraryChooserHeader {
+  justify-content: flex-start;
+}
+
+.libraryChooserSearch {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ps-ui-control-compact-height);
+  flex: 1 1 0%;
+  box-sizing: border-box;
+  padding: 0 var(--ps-ui-space-8);
+  border: var(--ps-ui-border-width-default) solid var(--ps-ui-border-input);
+  border-radius: var(--ps-ui-radius-input);
+  background: var(--ps-ui-background-input);
+  color: var(--ps-ui-text-primary);
+  font: inherit;
+  font-size: var(--ps-ui-font-size-sm);
+}
+
+.libraryChooserSearch::placeholder {
+  color: var(--ps-ui-text-placeholder);
+}
+
+.libraryChooserSearch:focus-visible {
+  border-color: var(--ps-ui-semantic-focus);
+  outline: var(--ps-ui-focus-outline-width) solid var(--ps-ui-semantic-focus);
+  outline-offset: var(--ps-ui-focus-outline-offset);
+}
+
 .sectionTitle,
 .groupTitle {
   margin: 0;
