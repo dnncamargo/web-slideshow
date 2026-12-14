@@ -263,17 +263,11 @@ async function beginManagedAssetDeletion(
       let font: CustomLibraryFontDraft;
       try { font = parseCustomLibraryFontDraft(document.data()); }
       catch { throw new ManagedAssetControlError("identity_conflict"); }
-      let hasLegacyFontReference = false;
       const referencesAsset = font.faces.some((face) => {
         const identity = fontFaceBlobIdentity(uid, face);
-        const matches = identity?.storagePath === storagePath && managedAssetStoreIdsMatch(identity.storeId, storeId);
-        if (matches && face.provenance?.kind !== "managed-upload") hasLegacyFontReference = true;
-        return matches;
+        return identity?.storagePath === storagePath && managedAssetStoreIdsMatch(identity.storeId, storeId);
       });
       if (referencesAsset) matchingFontIds.push(document.id);
-      if (hasLegacyFontReference && (allowedFontDocumentId === undefined || document.id !== allowedFontDocumentId)) {
-        throw new ManagedAssetControlError("shared_reference");
-      }
     }
     const unrelatedFontIds = matchingFontIds.filter((fontId) => fontId !== allowedFontDocumentId);
     if (unrelatedFontIds.length > 0 && (!allowSingleFontAssociation || unrelatedFontIds.length > 1)) {

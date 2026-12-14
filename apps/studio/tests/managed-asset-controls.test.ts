@@ -303,19 +303,41 @@ describe("managed asset controls", () => {
     expect(state.documents.has(`users/${owner}/customLibraryFonts/font-shared`)).toBe(true);
   });
 
-  it("recognizes a shared legacy Font URL without provenance during Uploaded Files deletion", async () => {
+  it("deletes an Uploaded Files Blob with one legacy Font family association", async () => {
     state.documents.set(filePath, { file: { source: { storagePath: path, downloadUrl: physical.url } } });
     const legacyFontPath = `users/${owner}/customLibraryFonts/legacy-font`;
     state.documents.set(legacyFontPath, {
       family: "Legacy Sans",
-      faces: [{ source: { type: "url", url: physical.url, format: "woff2" } }],
+      faces: [
+        { source: { type: "url", url: physical.url, format: "woff2" } },
+        { source: { type: "url", url: cdnUrl, format: "woff2" }, provenance: { kind: "cdn", provider: "google-fonts" } },
+      ],
     });
+
+    await expect(deleteManagedAsset(owner, path)).resolves.toEqual({ alreadyMissing: false });
+    expect(state.del).toHaveBeenCalledWith(path, { storeId: "test-store" });
+    expect(state.documents.has(filePath)).toBe(false);
+    expect(state.documents.get(legacyFontPath)?.faces).toEqual([
+      { source: { type: "url", url: cdnUrl, format: "woff2" }, provenance: { kind: "cdn", provider: "google-fonts" } },
+    ]);
+    expect((await readManagedAssetControl(owner, path))?.state).toBe("deleted");
+  });
+
+  it("blocks Uploaded Files deletion when two legacy Font families share a Blob", async () => {
+    state.documents.set(filePath, { file: { source: { storagePath: path, downloadUrl: physical.url } } });
+    for (const id of ["legacy-font-a", "legacy-font-b"]) {
+      state.documents.set(`users/${owner}/customLibraryFonts/${id}`, {
+        family: id,
+        faces: [{ source: { type: "url", url: physical.url, format: "woff2" } }],
+      });
+    }
 
     await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "shared_reference" });
     expect(state.del).not.toHaveBeenCalled();
     expect(state.hasPhysical).toBe(true);
     expect(state.documents.has(filePath)).toBe(true);
-    expect(state.documents.has(legacyFontPath)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/legacy-font-a`)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/legacy-font-b`)).toBe(true);
     expect(await readManagedAssetControl(owner, path)).toBeNull();
   });
 
