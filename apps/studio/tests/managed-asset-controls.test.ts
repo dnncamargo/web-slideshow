@@ -133,7 +133,10 @@ vi.mock("firebase-admin/firestore", () => ({
 }));
 vi.mock("../src/features/auth/firebase-admin-auth", () => ({ getFirebaseAdminApp: () => ({}) }));
 vi.mock("../src/features/custom-library/custom-library-font-schema", () => ({
-  parseCustomLibraryFontDraft: (value: unknown) => value,
+  parseCustomLibraryFontDraft: (value: unknown) => {
+    if (value && typeof value === "object" && "__invalid" in value) throw new Error("invalid font document");
+    return value;
+  },
 }));
 
 import { BlobNotFoundError } from "@vercel/blob";
@@ -281,6 +284,98 @@ describe("managed asset controls", () => {
     expect(state.documents.get(`users/${owner}/managedAssets/223e4567-e89b-42d3-a456-426614174000`)?.state).toBe("complete");
     await expect(deleteManagedAsset(owner, path)).resolves.toEqual({ alreadyMissing: true });
     expect(state.del).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails safely when a second valid Font family shares the requested Blob", async () => {
+    seedLogicalAssociations();
+    state.documents.set(`users/${owner}/customLibraryFonts/font-shared`, {
+      family: "Shared Sans",
+      faces: [{
+        source: { type: "url", url: physical.url, format: "woff2" },
+        provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
+      }],
+    });
+
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "shared_reference" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
+    expect(state.documents.has(fontPath)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/font-shared`)).toBe(true);
+  });
+
+  it("deletes an Uploaded Files Blob with one legacy Font family association", async () => {
+    state.documents.set(filePath, { file: { source: { storagePath: path, downloadUrl: physical.url } } });
+    const legacyFontPath = `users/${owner}/customLibraryFonts/legacy-font`;
+    state.documents.set(legacyFontPath, {
+      family: "Legacy Sans",
+      faces: [
+        { source: { type: "url", url: physical.url, format: "woff2" } },
+        { source: { type: "url", url: cdnUrl, format: "woff2" }, provenance: { kind: "cdn", provider: "google-fonts" } },
+      ],
+    });
+
+    await expect(deleteManagedAsset(owner, path)).resolves.toEqual({ alreadyMissing: false });
+    expect(state.del).toHaveBeenCalledWith(path, { storeId: "test-store" });
+    expect(state.documents.has(filePath)).toBe(false);
+    expect(state.documents.get(legacyFontPath)?.faces).toEqual([
+      { source: { type: "url", url: cdnUrl, format: "woff2" }, provenance: { kind: "cdn", provider: "google-fonts" } },
+    ]);
+    expect((await readManagedAssetControl(owner, path))?.state).toBe("deleted");
+  });
+
+  it("blocks Uploaded Files deletion when two legacy Font families share a Blob", async () => {
+    state.documents.set(filePath, { file: { source: { storagePath: path, downloadUrl: physical.url } } });
+    for (const id of ["legacy-font-a", "legacy-font-b"]) {
+      state.documents.set(`users/${owner}/customLibraryFonts/${id}`, {
+        family: id,
+        faces: [{ source: { type: "url", url: physical.url, format: "woff2" } }],
+      });
+    }
+
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "shared_reference" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
+    expect(state.documents.has(filePath)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/legacy-font-a`)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/legacy-font-b`)).toBe(true);
+    expect(await readManagedAssetControl(owner, path)).toBeNull();
+  });
+
+  it("preserves a Blob when another family references it through a legacy face", async () => {
+    const targetFontPath = `users/${owner}/customLibraryFonts/target-font`;
+    const sharedFontPath = `users/${owner}/customLibraryFonts/legacy-shared-font`;
+    state.documents.set(targetFontPath, {
+      family: "Target Sans",
+      faces: [{
+        source: { type: "url", url: physical.url, format: "woff2" },
+        provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
+      }],
+    });
+    state.documents.set(sharedFontPath, {
+      family: "Legacy Sans",
+      faces: [{ source: { type: "url", url: physical.url, format: "woff2" } }],
+    });
+
+    await expect(deleteManagedAsset(owner, path, { allowFontDocumentId: "target-font" }))
+      .rejects.toMatchObject({ code: "shared_reference" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
+    expect(state.documents.has(targetFontPath)).toBe(true);
+    expect(state.documents.has(sharedFontPath)).toBe(true);
+  });
+
+  it("fails closed when a Font document cannot be parsed", async () => {
+    seedLogicalAssociations();
+    const invalidFontPath = `users/${owner}/customLibraryFonts/invalid-font`;
+    state.documents.set(invalidFontPath, { __invalid: true });
+
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "identity_conflict" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
+    expect(state.documents.has(fontPath)).toBe(true);
+    expect(state.documents.has(filePath)).toBe(true);
+    expect(state.documents.has(invalidFontPath)).toBe(true);
+    expect(await readManagedAssetControl(owner, path)).toBeNull();
   });
 
   it("preserves a mixed-case OIDC Store ID during normal physical deletion", async () => {

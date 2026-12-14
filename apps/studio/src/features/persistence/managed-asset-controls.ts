@@ -45,6 +45,7 @@ export type ManagedAssetControlErrorCode =
   | "provider_unavailable"
   | "identity_conflict"
   | "store_mismatch"
+  | "shared_reference"
   | "asset_available"
   | "invalid_display_name";
 
@@ -165,11 +166,12 @@ export async function renameManagedAsset(uid: string, storagePath: string, rawDi
   });
 }
 
-function fontFaceBlobIdentity(face: CustomLibraryFontFace) {
+function fontFaceBlobIdentity(uid: string, face: CustomLibraryFontFace) {
   if (face.provenance && face.provenance.kind !== "managed-upload") return null;
   try {
     const identity = managedAssetBlobIdentityFromUrl(face.source.url);
     if (!identity) return null;
+    validateManagedAssetPath(uid, identity.storagePath);
     if (face.provenance?.kind === "managed-upload") {
       const leaf = identity.storagePath.slice(identity.storagePath.lastIndexOf("/") + 1);
       const assetId = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:\.[a-z0-9]+)?$/i.exec(leaf)?.[1];
@@ -181,9 +183,9 @@ function fontFaceBlobIdentity(face: CustomLibraryFontFace) {
   }
 }
 
-function removeFontPath(font: CustomLibraryFontDraft, storagePath: string, storeId: string): CustomLibraryFontDraft | null {
+function removeFontPath(uid: string, font: CustomLibraryFontDraft, storagePath: string, storeId: string): CustomLibraryFontDraft | null {
   const faces = font.faces.filter((face) => {
-    const identity = fontFaceBlobIdentity(face);
+    const identity = fontFaceBlobIdentity(uid, face);
     return identity?.storagePath !== storagePath || identity.storeId !== storeId;
   });
   if (faces.length === font.faces.length) return font;
@@ -215,9 +217,13 @@ interface BeginDeleteResult {
 async function beginManagedAssetDeletion(
   uid: string,
   storagePath: string,
+  storeId: string,
   candidateOperationId: string,
   candidateAttemptId: string,
   blobMissing: boolean,
+  allowedFontDocumentId?: string,
+  allowFileAssociations = true,
+  allowSingleFontAssociation = true,
 ): Promise<BeginDeleteResult> {
   const controlRef = managedAssetControlRef(uid, storagePath);
   const firestore = db();
@@ -249,6 +255,28 @@ async function beginManagedAssetDeletion(
     const intents = intentDocs.map((document) => document.data() as ManagedAssetIntent);
     if (intents.some((intent) => intent.state !== "complete" && intent.state !== "deleted")) {
       throw new ManagedAssetControlError("upload_in_progress");
+    }
+
+    const fontSnapshot = await queryFontDocs(transaction, uid);
+    const matchingFontIds: string[] = [];
+    for (const document of fontSnapshot.docs) {
+      let font: CustomLibraryFontDraft;
+      try { font = parseCustomLibraryFontDraft(document.data()); }
+      catch { throw new ManagedAssetControlError("identity_conflict"); }
+      const referencesAsset = font.faces.some((face) => {
+        const identity = fontFaceBlobIdentity(uid, face);
+        return identity?.storagePath === storagePath && managedAssetStoreIdsMatch(identity.storeId, storeId);
+      });
+      if (referencesAsset) matchingFontIds.push(document.id);
+    }
+    const unrelatedFontIds = matchingFontIds.filter((fontId) => fontId !== allowedFontDocumentId);
+    if (unrelatedFontIds.length > 0 && (!allowSingleFontAssociation || unrelatedFontIds.length > 1)) {
+      throw new ManagedAssetControlError("shared_reference");
+    }
+    const fileSnapshot = await transaction.get(firestore.collection(`users/${uid}/customLibraryFiles`)
+      .where("file.source.storagePath", "==", storagePath));
+    if (!allowFileAssociations && fileSnapshot.docs.some((document) => fileSourceMatchesStore(document.data(), storagePath, storeId))) {
+      throw new ManagedAssetControlError("shared_reference");
     }
 
     if (blobMissing && current?.state !== "deleting" && current?.state !== "delete_failed") {
@@ -324,7 +352,7 @@ async function finalizeManagedAssetDeletion(
     const fontUpdates: Array<{ ref: DocumentReference; value: CustomLibraryFontDraft | null }> = [];
     fontSnapshot?.docs.forEach((document) => {
       const font = parseCustomLibraryFontDraft(document.data());
-      const next = removeFontPath(font, storagePath, storeId);
+      const next = removeFontPath(uid, font, storagePath, storeId);
       if (next !== font) fontUpdates.push({ ref: document.ref, value: next });
     });
 
@@ -352,7 +380,11 @@ async function finalizeManagedAssetDeletion(
   });
 }
 
-export async function deleteManagedAsset(uid: string, storagePath: string): Promise<{ alreadyMissing: boolean }> {
+export async function deleteManagedAsset(
+  uid: string,
+  storagePath: string,
+  options: { allowFontDocumentId?: string } = {},
+): Promise<{ alreadyMissing: boolean }> {
   managedAssetControlRef(uid, storagePath);
 
   let alreadyMissing = false;
@@ -375,7 +407,7 @@ export async function deleteManagedAsset(uid: string, storagePath: string): Prom
 
   const candidateOperationId = crypto.randomUUID();
   const candidateAttemptId = crypto.randomUUID();
-  const started = await beginManagedAssetDeletion(uid, storagePath, candidateOperationId, candidateAttemptId, alreadyMissing);
+  const started = await beginManagedAssetDeletion(uid, storagePath, normalizedStoreId, candidateOperationId, candidateAttemptId, alreadyMissing, options.allowFontDocumentId, options.allowFontDocumentId === undefined, options.allowFontDocumentId === undefined);
   if (started.alreadyDeleted) {
     if (alreadyMissing) return { alreadyMissing: true };
     throw new ManagedAssetControlError("already_deleted");
