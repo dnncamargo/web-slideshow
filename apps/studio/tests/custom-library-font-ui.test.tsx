@@ -96,6 +96,7 @@ describe("Custom Library Font browser and details", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const link = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "View in Storage");
     expect(link).toBeTruthy();
+    expect(Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Delete font")?.disabled).toBe(true);
     act(() => link?.click());
     expect(onViewInStorage).toHaveBeenCalledWith("users/owner-1/assets/123e4567-e89b-42d3-a456-426614174000.woff2");
   });

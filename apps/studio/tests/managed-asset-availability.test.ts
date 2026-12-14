@@ -35,6 +35,31 @@ describe("checkManagedAssetAvailability", () => {
     expect(mocks.del).not.toHaveBeenCalled();
   });
 
+  it("keeps a physically available asset unknown when a terminal tombstone exists", async () => {
+    mocks.readControl.mockResolvedValue({ state: "deleted", deletedStoreId: "verified-test-store" });
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "unknown", storeId: "verified-test-store",
+    });
+  });
+
+  it("keeps retryable delete_failed assets available", async () => {
+    mocks.readControl.mockResolvedValue({ state: "delete_failed" });
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "available", storeId: "verified-test-store",
+    });
+  });
+
+  it("returns unknown when control reads fail for present or missing Blobs", async () => {
+    mocks.readControl.mockRejectedValue(new Error("Firestore unavailable"));
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "unknown", storeId: "verified-test-store",
+    });
+    mocks.head.mockRejectedValueOnce(new BlobNotFoundError());
+    await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({
+      state: "unknown", storeId: "verified-test-store",
+    });
+  });
+
   it("reports missing only for the provider's authoritative not-found result", async () => {
     mocks.head.mockRejectedValueOnce(new BlobNotFoundError());
     await expect(checkManagedAssetAvailability(uid, pathname, "verified-test-store")).resolves.toEqual({

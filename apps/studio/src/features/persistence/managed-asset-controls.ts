@@ -230,12 +230,20 @@ async function beginManagedAssetDeletion(
   return firestore.runTransaction(async (transaction) => {
     const controlSnapshot = await transaction.get(controlRef);
     const current = controlSnapshot.exists ? parseControl(controlSnapshot.data(), storagePath) : null;
-    if (current?.state === "deleted") return {
-      operationId: current.deleteOperationId ?? null,
-      attemptId: null,
-      alreadyDeleted: true,
-      alreadyMissing: blobMissing,
-    };
+    if (current?.state === "deleted") {
+      if (typeof current.deletedStoreId !== "string" || !normalizeManagedAssetStoreId(current.deletedStoreId)) {
+        throw new ManagedAssetControlError("identity_conflict");
+      }
+      if (!managedAssetStoreIdsMatch(current.deletedStoreId, storeId)) {
+        throw new ManagedAssetControlError("store_mismatch");
+      }
+      return {
+        operationId: current.deleteOperationId ?? null,
+        attemptId: null,
+        alreadyDeleted: true,
+        alreadyMissing: blobMissing,
+      };
+    }
     if (current?.protected) throw new ManagedAssetControlError("protected");
     const now = Date.now();
     const existingOperationId = current?.deleteOperationId;

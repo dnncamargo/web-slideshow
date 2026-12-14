@@ -38,10 +38,19 @@ export async function checkManagedAssetAvailability(
   try {
     const blob = await head(storagePath, options);
     if (blob.pathname !== storagePath) return { state: "unknown", storeId: expected };
+    let control: Awaited<ReturnType<typeof readManagedAssetControl>>;
+    try { control = await readManagedAssetControl(uid, storagePath); }
+    catch { return { state: "unknown", storeId: expected }; }
+    if (control?.state === "deleted") return { state: "unknown", storeId: expected };
+    if (control && control.state !== "active" && control.state !== "delete_failed") {
+      return { state: "unknown", storeId: expected };
+    }
     return { state: "available", storeId: expected };
   } catch (error) {
     if (error instanceof BlobNotFoundError) {
-      const control = await readManagedAssetControl(uid, storagePath).catch(() => null);
+      let control: Awaited<ReturnType<typeof readManagedAssetControl>>;
+      try { control = await readManagedAssetControl(uid, storagePath); }
+      catch { return { state: "unknown", storeId: expected }; }
       const reconciled = control?.state === "deleted"
         && typeof control.deletedStoreId === "string"
         && managedAssetStoreIdsMatch(control.deletedStoreId, expected);
