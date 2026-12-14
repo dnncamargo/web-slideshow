@@ -82,6 +82,8 @@ Current invariants:
 - Flow is the absence of absolute positioning; authored edges require `layout.position: "absolute"`;
 - canonical changes are driven by concrete product requirements, not speculative compatibility layers.
 
+New duplicate Slide/object IDs are normalized from a stable pre-copy family root instead of extending nested `copy` suffixes. Existing persisted IDs are not automatically rewritten; cleaning up already stored Slide and object IDs such as `copy-copy-copy` remains a separate task and must preserve every reference to those IDs.
+
 The current element union includes:
 
 ```text
@@ -133,6 +135,10 @@ Storage is the unified physical file manager shared by Files and Fonts. Uploaded
 New uploads use the physical pathname `users/{uid}/assets/{assetId}.{extension}` with a UUID asset ID and an explicit canonical MIME type from the shared extension classification. Upload intent reconciliation is durable and conservative: an expired lease does not prove a transfer ended, provider uncertainty does not authorize an unsafe retransmission, and completion requires authoritative physical metadata verification.
 
 Individual deletion is authenticated and owner-scoped, respects persistent protection, and retains one durable deletion operation across retries. Matching logical associations are removed only after Vercel Blob absence is verified. Firestore and Vercel Blob do not share a transaction, so the workflow does not claim cross-provider atomicity; retries reconcile ambiguous provider responses.
+
+Logical Storage rename is alias-only: it changes the owner-facing `displayName` used in the Library/Storage interface while preserving the `assetId`, physical pathname, Blob URL, MIME type and bytes. Presentations identify managed resources by stable resource identity, not by this display alias. Renaming a file in Storage therefore does not rewrite or otherwise alter a Presentation or an immutable published version.
+
+Fonts and Uploaded Files are two views of the same managed assets, but their deletion entry points are currently split. Deleting a managed family in Fonts removes its family registration without physically deleting its managed Blobs. Deleting a managed asset in Uploaded Files removes the physical object and its matching logical associations after Blob absence is verified. A user may therefore need to perform two separate deletions. The target is one coordinated deletion initiated from either view, with shared-reference checks and durable deletion history; this unified behavior is not yet implemented.
 
 Legacy extensionless Blobs remain visible and may have correct physical `Content-Type` metadata even when the Vercel Dashboard displays “unknown.” No automatic migration is required or implemented. The current Firebase and Vercel resources are the designated development/test environment. The development Blob Store is attached across Vercel environments, so the configured Store identity remains significant.
 
@@ -434,7 +440,7 @@ Custom Library TTF / WOFF2 upload
 → renderer-generated @font-face
 ```
 
-Fonts manages font-face registrations with persisted provenance for managed uploads, CDN sources and external URLs. Fonts may remove CDN and external URL faces, but does not physically delete managed uploads. A managed face links to its Storage object by exact identity when available, so the owner can open that object in Storage.
+Fonts manages font-face registrations with persisted provenance for managed uploads, CDN sources and external URLs. CDN and external URL faces can be removed directly through Fonts. Managed-upload faces remain linked to their Storage objects by exact identity, but removing a managed family in Fonts currently removes only the family registration; the physical Blobs must still be deleted separately through Uploaded Files. Coordinating those actions as one deletion is a known follow-up.
 
 FontResource removal is blocked while the family is referenced by any current canonical typography-bearing location, including nested Topics/Table ContentSlots, Code, Terminal body/title, Text Styles and Linked Styles.
 
@@ -569,13 +575,13 @@ Recent merged work includes:
 - Container foreground Color inheritance for Text, Topics, Table text, nested Containers and eligible Topics markers, with authored, inherited and theme-default Inspector semantics and no persisted effective child Color;
 - Plot axis-label refinement: explicit Axis Color > Container foreground > theme primary for 2D and 3D labels, with the 2D x label framed beyond the mathematical endpoint without changing curve geometry.
 
-### Locally implemented Storage rebuild — not merged
+### Historical Storage rebuild acceptance — integrated
 
 - Checkpoint 1 + 1B: canonical UUID/extension upload identity, shared MIME contract, durable upload intents and conservative physical reconciliation;
 - Checkpoint 2A: unified Uploaded Files inventory and interface, previews, search, filters, Fonts separation and font-source provenance;
 - Checkpoint 2B: persistent protection, individual physical deletion and recoverable deletion lifecycle.
 
-The Product Owner manually accepted inventory, PNG MIME/path behavior, protection and deletion behavior. The latest accepted implementation commit is `7d10600586911e7abc6002d28e22e05a8130b441`. Full branch audit/closure and a new PR are still pending; these changes are not merged into `main`. Historical test counts remain attached to their own checkpoints. The latest deletion-hardening validation was 263 focused tests, 12 Firestore emulator tests, Studio typecheck and Studio build.
+These checkpoints were integrated into `main` through the Storage lifecycle work in PR #253 and its follow-ups. The Product Owner manually accepted inventory, PNG MIME/path behavior, protection and physical deletion at that historical checkpoint (implementation checkpoint commit: `7d10600586911e7abc6002d28e22e05a8130b441`). This historical acceptance is not evidence that the later Fonts/Uploaded Files deletion flow is fully unified or that every managed-font availability case has passed production acceptance. The latest deletion-hardening validation recorded for that checkpoint was 263 focused tests, 12 Firestore emulator tests, Studio typecheck and Studio build.
 
 Historical suite counts belong to their respective checkpoints and should not be treated as the current expected total. Feature closure continues to require focused tests, relevant typechecks, `git diff --check`, remote review and manual acceptance where applicable.
 

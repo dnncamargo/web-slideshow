@@ -718,13 +718,30 @@ The current Firebase and Vercel resources are designated development/test resour
 
 ### PR #254 — logical Storage rename
 
-Storage rename changes the logical `displayName` while preserving `originalFilename`, Blob pathname, URL, `assetId`, MIME type and bytes. Existing Presentation references and immutable published versions remain unchanged. This does not relocate or rename the physical Blob object.
+Storage rename changes only the logical `displayName` alias shown in the Library/Storage interface. It preserves `originalFilename`, Blob pathname, URL, `assetId`, MIME type and bytes. Presentations identify managed resources by stable resource identity, not by the display alias; renaming a file therefore must not rewrite or otherwise affect a Presentation or an immutable published version. This does not relocate or rename the physical Blob object.
 
 ### PR #255 and PR #264 — Library restoration and availability safeguards
 
 PR #255 restores eligible Files into Custom Resources / Files by joining owner-scoped physical Blob inventory with completed managed-asset records and verifying identity and Blob metadata. It preserves a matching Library document ID and user-facing name where available. PR #264 reserves installable font uploads for Custom Library / Fonts and keeps availability fail-closed as `available`, `missing` or `unknown`.
 
 This restores verified Library file entries only. It does not restore a complete Presentation or repair resource references in draft Presentations or immutable published versions.
+
+## Current follow-up — Fonts and Uploaded Files deletion consistency
+
+PR #290 (`fix(studio): auto-check managed font availability`) was merged into `main` by squash commit `1eb13af69b62a28e823d2287a7bb999883aad053`. Its Preview deployment could not verify Blob availability because the required environment variables were configured for Production only; Preview returned `Unverified`, so that result was an environment limitation rather than a product acceptance result.
+
+Production follow-up exposed a separate consistency gap. An older font family remained in Fonts after its physical file had disappeared from Uploaded Files; the orphaned `customLibraryFonts` document had to be removed manually. After that cleanup, a fresh font could be removed from Fonts and from Uploaded Files, but only by performing two separate deletion actions. The current confirmed issue is therefore that the two views do not yet provide one logical deletion operation. The full availability-gating behavior for missing/reconciled faces still requires explicit production regression coverage.
+
+### Required correction
+
+- Deleting a managed font family from Fonts must coordinate deletion of its managed face assets and all corresponding Uploaded Files / Firestore associations.
+- Deleting a managed asset from Uploaded Files must remove the matching font-face association and remove the family only when no faces remain.
+- A single user action from either view must leave Fonts and Uploaded Files consistent; a second manual deletion in the other view must not be required.
+- Before deleting a physical Blob, check whether another live file or font association still references it. Preserve the Blob and its inventory record while another valid association needs it.
+- Preserve managed-asset control tombstones, upload-intent history and retry/idempotency guarantees. Do not erase deletion-control records as part of cleanup.
+- Cover available faces, missing faces, reconciled missing faces, multi-face families, shared assets and provider failures with focused regression tests and production acceptance.
+
+This is a correction to the integrated Storage lifecycle, not a new independent inventory. Do not claim it complete until deleting from either entry point synchronizes both surfaces in one operation and the shared-reference cases pass.
 
 ## Remaining limitation — broken references and Presentation recovery
 
@@ -797,7 +814,9 @@ Completed the vertical stacking of Scripted Control port controls without changi
 
 ### 3. Duplicate ID genealogy normalization ✅
 
-Completed normalization of new duplicate IDs from a stable pre-copy family root, including malformed historical trailing copy suffixes, without migration, canonical schema changes, or unrelated authoring behavior.
+Completed normalization of newly generated duplicate IDs from a stable pre-copy family root, including malformed trailing `copy` suffixes when deriving IDs for new duplicates. This did not migrate or rewrite IDs already persisted in existing Presentations.
+
+A separate correction remains: rename/normalize existing Slide and object IDs that have accumulated repeated suffixes such as `copy-copy-copy`. The work must update all typed/internal references safely and cover selection, history/Undo/Redo, duplication and import/export. This is distinct from the completed normalization of newly generated duplicate IDs.
 
 ### 4. Structured source editor and Shape source authoring ✅
 
@@ -926,10 +945,13 @@ P12   UX / Properties refinement                            ✅
        Two-Player pairing, disconnect and re-pair (#242–#244)   ✅
 
 NEXT:
-  define recovery and repair for broken managed-resource references
+  unify managed-font deletion across Fonts and Uploaded Files
 
 IMMEDIATE QUEUE:
-  investigate broken references and Presentation recovery across draft and published Presentations
+  1. unify deletion from Fonts and Uploaded Files, including shared-reference protection and durable recovery;
+  2. revalidate managed-face availability and Delete-font gating for available, missing and reconciled faces;
+  3. rename/normalize already persisted Slide and object IDs with repeated `copy-copy-copy` suffixes, preserving all references;
+  4. investigate broken references and Presentation recovery across draft and published Presentations.
 
 RELEASE GATE STILL PENDING:
   Production two-account / two-Player isolation acceptance
