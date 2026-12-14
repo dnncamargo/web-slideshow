@@ -166,11 +166,12 @@ export async function renameManagedAsset(uid: string, storagePath: string, rawDi
   });
 }
 
-function fontFaceBlobIdentity(face: CustomLibraryFontFace) {
+function fontFaceBlobIdentity(uid: string, face: CustomLibraryFontFace) {
   if (face.provenance && face.provenance.kind !== "managed-upload") return null;
   try {
     const identity = managedAssetBlobIdentityFromUrl(face.source.url);
     if (!identity) return null;
+    validateManagedAssetPath(uid, identity.storagePath);
     if (face.provenance?.kind === "managed-upload") {
       const leaf = identity.storagePath.slice(identity.storagePath.lastIndexOf("/") + 1);
       const assetId = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:\.[a-z0-9]+)?$/i.exec(leaf)?.[1];
@@ -182,9 +183,9 @@ function fontFaceBlobIdentity(face: CustomLibraryFontFace) {
   }
 }
 
-function removeFontPath(font: CustomLibraryFontDraft, storagePath: string, storeId: string): CustomLibraryFontDraft | null {
+function removeFontPath(uid: string, font: CustomLibraryFontDraft, storagePath: string, storeId: string): CustomLibraryFontDraft | null {
   const faces = font.faces.filter((face) => {
-    const identity = fontFaceBlobIdentity(face);
+    const identity = fontFaceBlobIdentity(uid, face);
     return identity?.storagePath !== storagePath || identity.storeId !== storeId;
   });
   if (faces.length === font.faces.length) return font;
@@ -260,13 +261,19 @@ async function beginManagedAssetDeletion(
     const matchingFontIds: string[] = [];
     for (const document of fontSnapshot.docs) {
       let font: CustomLibraryFontDraft;
-      try { font = parseCustomLibraryFontDraft(document.data()); } catch { continue; }
+      try { font = parseCustomLibraryFontDraft(document.data()); }
+      catch { throw new ManagedAssetControlError("identity_conflict"); }
+      let hasLegacyFontReference = false;
       const referencesAsset = font.faces.some((face) => {
-        if (face.provenance?.kind !== "managed-upload") return false;
-        const identity = fontFaceBlobIdentity(face);
-        return identity?.storagePath === storagePath && managedAssetStoreIdsMatch(identity.storeId, storeId);
+        const identity = fontFaceBlobIdentity(uid, face);
+        const matches = identity?.storagePath === storagePath && managedAssetStoreIdsMatch(identity.storeId, storeId);
+        if (matches && face.provenance?.kind !== "managed-upload") hasLegacyFontReference = true;
+        return matches;
       });
       if (referencesAsset) matchingFontIds.push(document.id);
+      if (hasLegacyFontReference && (allowedFontDocumentId === undefined || document.id !== allowedFontDocumentId)) {
+        throw new ManagedAssetControlError("shared_reference");
+      }
     }
     const unrelatedFontIds = matchingFontIds.filter((fontId) => fontId !== allowedFontDocumentId);
     if (unrelatedFontIds.length > 0 && (!allowSingleFontAssociation || unrelatedFontIds.length > 1)) {
@@ -351,7 +358,7 @@ async function finalizeManagedAssetDeletion(
     const fontUpdates: Array<{ ref: DocumentReference; value: CustomLibraryFontDraft | null }> = [];
     fontSnapshot?.docs.forEach((document) => {
       const font = parseCustomLibraryFontDraft(document.data());
-      const next = removeFontPath(font, storagePath, storeId);
+      const next = removeFontPath(uid, font, storagePath, storeId);
       if (next !== font) fontUpdates.push({ ref: document.ref, value: next });
     });
 
