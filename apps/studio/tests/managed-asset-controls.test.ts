@@ -283,6 +283,23 @@ describe("managed asset controls", () => {
     expect(state.del).toHaveBeenCalledTimes(1);
   });
 
+  it("fails safely when a second valid Font family shares the requested Blob", async () => {
+    seedLogicalAssociations();
+    state.documents.set(`users/${owner}/customLibraryFonts/font-shared`, {
+      family: "Shared Sans",
+      faces: [{
+        source: { type: "url", url: physical.url, format: "woff2" },
+        provenance: { kind: "managed-upload", assetId: "123e4567-e89b-42d3-a456-426614174000" },
+      }],
+    });
+
+    await expect(deleteManagedAsset(owner, path)).rejects.toMatchObject({ code: "shared_reference" });
+    expect(state.del).not.toHaveBeenCalled();
+    expect(state.hasPhysical).toBe(true);
+    expect(state.documents.has(fontPath)).toBe(true);
+    expect(state.documents.has(`users/${owner}/customLibraryFonts/font-shared`)).toBe(true);
+  });
+
   it("preserves a mixed-case OIDC Store ID during normal physical deletion", async () => {
     process.env.BLOB_STORE_ID = "store_Mixed-Store";
     process.env.BLOB_READ_WRITE_TOKEN = "";

@@ -1,11 +1,10 @@
-import { BlobNotFoundError, head } from "@vercel/blob";
 import { getFirestore } from "firebase-admin/firestore";
 
 import { getFirebaseAdminApp } from "../auth/firebase-admin-auth";
 import type { CustomLibraryFontDraft, CustomLibraryFontFace } from "../custom-library/custom-library-font";
 import { fontFaceRemovalSafety, hasSameFontFaceIdentity, managedFontPathFromUrl } from "../custom-library/custom-library-font-provenance";
 import { parseCustomLibraryFontDraft } from "../custom-library/custom-library-font-schema";
-import { managedAssetControlRef } from "./managed-asset-controls";
+import { deleteManagedAsset, managedAssetControlRef, ManagedAssetControlError } from "./managed-asset-controls";
 import { configuredManagedAssetStoreId, managedAssetBlobIdentityFromUrl, managedAssetStoreIdsMatch } from "./managed-asset-blob-identity";
 import { getManagedAssetIntent } from "./managed-asset-intents";
 import { assertStableAssetDocumentId, canonicalValuesEqual } from "./firestore-idempotency";
@@ -132,11 +131,7 @@ export async function updateCustomLibraryFont(uid: string, id: string, input: un
   });
 }
 
-async function assertManagedFontFaceSafeToDelete(
-  transaction: FirebaseFirestore.Transaction,
-  uid: string,
-  face: CustomLibraryFontFace,
-): Promise<void> {
+function managedFontDeletionIdentity(uid: string, face: CustomLibraryFontFace): { pathname: string; storeId: string } {
   const identity = managedFontPathFromUrl(face.source.url, uid);
   const blobIdentity = managedAssetBlobIdentityFromUrl(face.source.url);
   const provenance = face.provenance;
@@ -154,35 +149,46 @@ async function assertManagedFontFaceSafeToDelete(
     || !(process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim())) {
     throw new CustomLibraryFontWriteError("unverified_managed_face");
   }
-
-  try {
-    const physical = await head(identity.pathname, { storeId: configuredStoreId });
-    if (physical.pathname !== identity.pathname) throw new CustomLibraryFontWriteError("managed_face_removal_denied");
-    return;
-  } catch (error) {
-    if (error instanceof CustomLibraryFontWriteError) throw error;
-    if (!(error instanceof BlobNotFoundError)) throw new CustomLibraryFontWriteError("unverified_managed_face");
-  }
-
-  const control = await transaction.get(managedAssetControlRef(uid, identity.pathname));
-  const deletedStoreId = control.exists ? control.get("deletedStoreId") : undefined;
-  if (!control.exists || control.get("storagePath") !== identity.pathname
-    || control.get("state") !== "deleted" || control.get("protected") !== false
-    || typeof deletedStoreId !== "string"
-    || !managedAssetStoreIdsMatch(deletedStoreId, blobIdentity.storeId)) {
-    throw new CustomLibraryFontWriteError("managed_face_removal_denied");
-  }
+  return { pathname: identity.pathname, storeId: blobIdentity.storeId };
 }
 
 export async function deleteCustomLibraryFont(uid: string, id: string): Promise<void> {
   const ref = fontCollection(uid).doc(id);
+  const initial = await ref.get();
+  if (!initial.exists) return;
+  const font = parseFont(initial.data());
+  const managedAssets = new Map<string, { pathname: string; storeId: string }>();
+  for (const face of font.faces) {
+    if (fontFaceRemovalSafety(face, uid) === "removable") continue;
+    if (face.provenance?.kind !== "managed-upload") {
+      throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+    }
+    const identity = managedFontDeletionIdentity(uid, face);
+    managedAssets.set(`${identity.storeId.toLowerCase()}\u0000${identity.pathname}`, identity);
+  }
+
+  for (const asset of managedAssets.values()) {
+    try {
+      await deleteManagedAsset(uid, asset.pathname, { allowFontDocumentId: id });
+    } catch (error) {
+      if (error instanceof ManagedAssetControlError && error.code === "shared_reference") continue;
+      throw error;
+    }
+  }
+
   await getFirestore(getFirebaseAdminApp()).runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) return;
-    const font = parseFont(snapshot.data());
-    for (const face of font.faces) {
+    const latest = parseFont(snapshot.data());
+    for (const face of latest.faces) {
       if (fontFaceRemovalSafety(face, uid) === "removable") continue;
-      await assertManagedFontFaceSafeToDelete(transaction, uid, face);
+      if (face.provenance?.kind !== "managed-upload") {
+        throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+      }
+      const identity = managedFontDeletionIdentity(uid, face);
+      if (!managedAssets.has(`${identity.storeId.toLowerCase()}\u0000${identity.pathname}`)) {
+        throw new CustomLibraryFontWriteError("managed_face_removal_denied");
+      }
     }
     transaction.delete(ref);
   });

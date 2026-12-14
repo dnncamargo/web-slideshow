@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { documents, getIntent, db, head } = vi.hoisted(() => {
+const { documents, getIntent, db, head, deleteManagedAsset } = vi.hoisted(() => {
   const documents = new Map<string, unknown>();
   const getIntent = vi.fn();
   const head = vi.fn();
+  const deleteManagedAsset = vi.fn(async () => ({ alreadyMissing: false }));
   const generatedId = { value: "generated-font-id" };
-  const ref = (id: string) => ({ id, create: vi.fn(async (value: unknown) => { documents.set(id, value); }) });
+  const ref = (id: string) => ({
+    id,
+    get: async () => ({ exists: documents.has(id), data: () => documents.get(id) }),
+    create: vi.fn(async (value: unknown) => { documents.set(id, value); }),
+  });
   const collectionFor = (path: string): Record<string, unknown> => ({
     doc: (id?: string) => id === undefined ? ref(generatedId.value) : ({
       ...ref(id), collection: (name: string) => collectionFor(`${path}/${id}/${name}`),
@@ -30,7 +35,7 @@ const { documents, getIntent, db, head } = vi.hoisted(() => {
       delete: (reference: { id: string }) => { documents.delete(reference.id); },
     }),
   };
-  return { documents, getIntent, db, head };
+  return { documents, getIntent, db, head, deleteManagedAsset };
 });
 
 vi.mock("@vercel/blob", async (importOriginal) => {
@@ -40,6 +45,10 @@ vi.mock("@vercel/blob", async (importOriginal) => {
 vi.mock("firebase-admin/firestore", () => ({ getFirestore: () => db }));
 vi.mock("../src/features/auth/firebase-admin-auth", () => ({ getFirebaseAdminApp: () => ({}) }));
 vi.mock("../src/features/persistence/managed-asset-intents", () => ({ getManagedAssetIntent: getIntent }));
+vi.mock("../src/features/persistence/managed-asset-controls", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/features/persistence/managed-asset-controls")>()),
+  deleteManagedAsset,
+}));
 
 import { BlobNotFoundError } from "@vercel/blob";
 import {
@@ -64,6 +73,8 @@ beforeEach(() => {
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_store_test-token");
   getIntent.mockReset();
   getIntent.mockResolvedValue({ state: "complete", storagePath: `users/font-owner/assets/${uuid}.woff2`, downloadUrl: managedUrl });
+  deleteManagedAsset.mockReset();
+  deleteManagedAsset.mockResolvedValue({ alreadyMissing: false });
 });
 
 describe("authoritative Custom Library font writes", () => {
@@ -95,10 +106,9 @@ describe("authoritative Custom Library font writes", () => {
   });
 
   it.each([
-    ["explicitly managed", managedFace],
     ["legacy canonical owner path", { source: { type: "url", url: managedUrl, format: "woff2" } }],
     ["ambiguous owner Storage path", { source: { type: "url", url: `https://store.public.blob.vercel-storage.com/users/font-owner/assets/old-font.otf`, format: "opentype" } }],
-  ])("denies Fonts deletion for %s faces", async (_name, face) => {
+  ])("denies Fonts deletion for unsafe %s faces", async (_name, face) => {
     documents.set("protected-family", { family: "Inter", faces: [face] });
     await expect(deleteCustomLibraryFont("font-owner", "protected-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
     expect(documents.has("protected-family")).toBe(true);
@@ -123,24 +133,42 @@ describe("authoritative Custom Library font writes", () => {
     expect(documents.has("available-family")).toBe(false);
   });
 
-  it("still blocks a family when one managed face is missing but not reconciled", async () => {
+  it("deduplicates managed faces and ignores CDN and external faces", async () => {
+    documents.set("mixed-family", { family: "Inter", faces: [
+      managedFace,
+      { ...managedFace, weight: 700 },
+      cdnFace,
+      externalFace,
+    ] });
+    await expect(deleteCustomLibraryFont("font-owner", "mixed-family")).resolves.toBeUndefined();
+    expect(deleteManagedAsset).toHaveBeenCalledTimes(1);
+    expect(deleteManagedAsset).toHaveBeenCalledWith("font-owner", `users/font-owner/assets/${uuid}.woff2`, { allowFontDocumentId: "mixed-family" });
+  });
+
+  it("removes the selected family while preserving a shared Blob", async () => {
+    deleteManagedAsset.mockRejectedValueOnce(new (await import("../src/features/persistence/managed-asset-controls")).ManagedAssetControlError("shared_reference"));
+    documents.set("shared-family", { family: "Inter", faces: [managedFace, cdnFace] });
+    await expect(deleteCustomLibraryFont("font-owner", "shared-family")).resolves.toBeUndefined();
+    expect(documents.has("shared-family")).toBe(false);
+    expect(deleteManagedAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a partially deleted family so unresolved faces can be retried", async () => {
     const secondId = "223e4567-e89b-42d3-a456-426614174001";
     const secondUrl = "https://store.public.blob.vercel-storage.com/users/font-owner/assets/" + secondId + ".woff2";
     documents.set("partially-missing-family", { family: "Inter", faces: [managedFace, {
       source: { type: "url", url: secondUrl, format: "woff2" },
       provenance: { kind: "managed-upload", assetId: secondId },
     }] });
-    head.mockResolvedValueOnce({ pathname: "users/font-owner/assets/" + uuid + ".woff2" });
-    await expect(deleteCustomLibraryFont("font-owner", "partially-missing-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
+    deleteManagedAsset.mockResolvedValueOnce({ alreadyMissing: false }).mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(deleteCustomLibraryFont("font-owner", "partially-missing-family")).rejects.toThrow("provider unavailable");
     expect(documents.has("partially-missing-family")).toBe(true);
+    expect(deleteManagedAsset).toHaveBeenCalledTimes(2);
   });
 
-  it("denies managed family deletion when its tombstone belongs to another Store", async () => {
-    documents.set("wrong-store-family", { family: "Inter", faces: [managedFace] });
-    documents.set(uuid + ".woff2", {
-      storagePath: "users/font-owner/assets/" + uuid + ".woff2", protected: false, state: "deleted", deletedStoreId: "other-store",
-    });
-    await expect(deleteCustomLibraryFont("font-owner", "wrong-store-family")).rejects.toMatchObject({ code: "managed_face_removal_denied" });
+  it("denies a managed face whose URL identifies another Store", async () => {
+    documents.set("wrong-store-family", { family: "Inter", faces: [{ ...managedFace, source: { ...managedFace.source, url: managedUrl.replace("store.public", "other-store.public") } }] });
+    await expect(deleteCustomLibraryFont("font-owner", "wrong-store-family")).rejects.toMatchObject({ code: "unverified_managed_face" });
     expect(documents.has("wrong-store-family")).toBe(true);
   });
 

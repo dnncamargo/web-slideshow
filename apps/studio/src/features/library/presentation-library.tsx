@@ -1020,6 +1020,8 @@ export function PresentationLibrary({
       const nextFonts = customLibraryFontsRef.current.filter((record) => record.id !== target.id);
       customLibraryFontsRef.current = nextFonts;
       setCustomLibraryFonts(nextFonts);
+      setStorageUsageRefreshKey((value) => value + 1);
+      void loadCustomLibraryFiles();
       setSelectedCustomLibraryFontId((current) => current === target.id ? null : current);
       setCustomLibraryFontDeleteTargetId(null);
     } catch (error) {
@@ -1029,7 +1031,7 @@ export function PresentationLibrary({
       customLibraryFontDeleteRef.current = false;
       if (mountedRef.current) setDeletingCustomLibraryFontId(null);
     }
-  }, [customLibraryFontDeleteTargetId, customLibraryFontRepository, t]);
+  }, [customLibraryFontDeleteTargetId, customLibraryFontRepository, loadCustomLibraryFiles, t]);
 
   const handleCancelCustomLibraryFontDelete = useCallback(() => {
     if (customLibraryFontDeleteRef.current) return;
@@ -1765,7 +1767,11 @@ export function PresentationLibrary({
                 usageRefreshKey={storageUsageRefreshKey}
                 focusPathname={storageFocusPathname}
                 onFocusResolved={handleStorageFocusResolved}
-                onPhysicalDelete={() => setStorageUsageRefreshKey((value) => value + 1)}
+                onPhysicalDelete={() => {
+                  setStorageUsageRefreshKey((value) => value + 1);
+                  void loadCustomLibraryFiles();
+                  void loadCustomLibraryFonts();
+                }}
                 onManagedAssetAvailabilityChange={handleManagedAssetAvailabilityChange}
                 onManagedAssetReconciled={handleManagedAssetReconciled}
               />
