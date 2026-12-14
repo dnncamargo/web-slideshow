@@ -9,13 +9,19 @@ import type { ManagedAssetIntentRecord } from "./managed-asset-intents";
 const ASSET_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ETAG_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,512}$/;
 
+/** Internal metadata carried by the verified inventory endpoint, not persisted in a Presentation. */
+export interface ProjectedManagedAssetLibraryFileRecord extends CustomLibraryFileRecord {
+  managedAssetOriginalFilename?: string;
+  managedAssetDisplayName?: string;
+}
+
 /** Projects only completed, physically listed managed assets into file-library records. */
 export function projectManagedAssetLibraryFiles(
   uid: string,
   storeId: string,
   physicalItems: readonly ManagedAssetInventoryItem[],
   intentRecords: readonly ManagedAssetIntentRecord[],
-): CustomLibraryFileRecord[] {
+): ProjectedManagedAssetLibraryFileRecord[] {
   const intentsByPath = new Map<string, ManagedAssetIntentRecord[]>();
   for (const record of intentRecords) {
     const { intent } = record;
@@ -38,7 +44,7 @@ export function projectManagedAssetLibraryFiles(
     physicalByPath.set(item.pathname, item);
   }
 
-  const result: CustomLibraryFileRecord[] = [];
+  const result: ProjectedManagedAssetLibraryFileRecord[] = [];
   const seenAssetIds = new Set<string>();
   for (const [storagePath, matchingRecords] of intentsByPath) {
     if (matchingRecords.length !== 1) {
@@ -76,8 +82,12 @@ export function projectManagedAssetLibraryFiles(
     if (seenAssetIds.has(intent.assetId)) continue;
 
     try {
+      const displayName = typeof physical.displayName === "string" && physical.displayName.trim() &&
+        Array.from(physical.displayName.trim()).length <= 512 && !/[\\/\p{Cc}]/u.test(physical.displayName.trim())
+        ? physical.displayName.trim()
+        : undefined;
       const file = parseCustomLibraryFileDraft({
-        name: intent.originalFilename.trim(),
+        name: displayName ?? intent.originalFilename.trim(),
         kind: classification.kind,
         representation: classification.representation,
         source: {
@@ -88,7 +98,12 @@ export function projectManagedAssetLibraryFiles(
           sizeBytes: physical.size,
         },
       });
-      result.push({ id: intent.assetId, file });
+      result.push({
+        id: intent.assetId,
+        file,
+        managedAssetOriginalFilename: intent.originalFilename.trim(),
+        ...(displayName === undefined ? {} : { managedAssetDisplayName: displayName }),
+      });
       seenAssetIds.add(intent.assetId);
     } catch {
       // Malformed legacy intent data is not eligible for a selectable file row.
@@ -111,10 +126,11 @@ function matchesStoreScopedBlobUrl(value: string, storeId: string, storagePath: 
 
 /** Keeps valid legacy metadata and stable Firestore IDs only for projected live assets. */
 export function preserveManagedAssetLibraryFileRecords(
-  projected: readonly CustomLibraryFileRecord[],
+  projected: readonly ProjectedManagedAssetLibraryFileRecord[],
   persisted: readonly CustomLibraryFileRecord[],
 ): CustomLibraryFileRecord[] {
   return projected.map((record) => {
+    const projectedFile: CustomLibraryFileRecord = { id: record.id, file: record.file };
     const matches = persisted.filter((candidate) =>
       candidate.file.source.assetId === record.file.source.assetId &&
       candidate.file.source.storagePath === record.file.source.storagePath &&
@@ -123,13 +139,12 @@ export function preserveManagedAssetLibraryFileRecords(
         managedAssetBlobIdentityFromUrl(record.file.source.downloadUrl)?.storeId &&
       managedAssetBlobIdentityFromUrl(candidate.file.source.downloadUrl)?.storagePath === record.file.source.storagePath,
     );
-    if (matches.length !== 1) return record;
+    if (matches.length !== 1) return projectedFile;
     const [existing] = matches;
-    if (!existing) return record;
+    if (!existing) return projectedFile;
     return {
-      ...record,
       id: existing.id,
-      file: { ...record.file, name: existing.file.name },
+      file: { ...record.file, name: record.managedAssetDisplayName ?? existing.file.name },
     };
   });
 }

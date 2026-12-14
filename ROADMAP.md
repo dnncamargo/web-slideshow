@@ -720,6 +720,10 @@ The current Firebase and Vercel resources are designated development/test resour
 
 Storage rename changes only the logical `displayName` alias shown in the Library/Storage interface. It preserves `originalFilename`, Blob pathname, URL, `assetId`, MIME type and bytes. Presentations identify managed resources by stable resource identity, not by the display alias; renaming a file therefore must not rewrite or otherwise affect a Presentation or an immutable published version. This does not relocate or rename the physical Blob object.
 
+### Managed Storage rename propagation into Presentation Resources
+
+The logical alias is resolved into the Editor's available-file and presentation-file lists by matching the managed resource's Store ID and exact `storagePath`. The alias appears when adding a resource and in existing draft resource rows, while stable resource IDs and physical metadata remain unchanged. The canonical Presentation document and immutable published versions are not rewritten; this completes the presentation-side display behavior of PR #254's logical rename.
+
 ### PR #255 and PR #264 — Library restoration and availability safeguards
 
 PR #255 restores eligible Files into Custom Resources / Files by joining owner-scoped physical Blob inventory with completed managed-asset records and verifying identity and Blob metadata. It preserves a matching Library document ID and user-facing name where available. PR #264 reserves installable font uploads for Custom Library / Fonts and keeps availability fail-closed as `available`, `missing` or `unknown`.

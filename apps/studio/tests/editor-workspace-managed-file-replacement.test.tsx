@@ -22,6 +22,7 @@ const assetId = "223e4567-e89b-42d3-a456-426614174000";
 const replacementUrl = `https://test-store.public.blob.vercel-storage.com/users/owner-1/assets/${assetId}.png`;
 const replacementRecord = {
   id: assetId,
+  managedAssetOriginalFilename: "Replacement.png",
   file: {
     name: "Replacement.png", kind: "image", representation: "binary",
     source: { assetId, storagePath: `users/owner-1/assets/${assetId}.png`, downloadUrl: replacementUrl, contentType: "image/png", sizeBytes: 20 },

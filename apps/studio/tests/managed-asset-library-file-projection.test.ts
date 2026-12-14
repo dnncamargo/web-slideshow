@@ -59,6 +59,25 @@ describe("managed asset Custom Library file projection", () => {
     });
   });
 
+  it("uses a valid Storage alias and retains it over an older persisted logical name", () => {
+    const projected = projectManagedAssetLibraryFiles(uid, storeId, [physical({ displayName: "Renamed notes.txt" })], [intentRecord()]);
+    expect(projected[0]).toMatchObject({ file: { name: "Renamed notes.txt" }, managedAssetDisplayName: "Renamed notes.txt" });
+    const persisted = { id: "legacy-stable-id", file: { ...projected[0]!.file, name: "Older custom name.txt" } };
+    expect(preserveManagedAssetLibraryFileRecords(projected, [persisted])).toEqual([{
+      id: "legacy-stable-id",
+      file: { ...projected[0]!.file, name: "Renamed notes.txt" },
+    }]);
+  });
+
+  it("ignores invalid aliases and preserves a custom logical name when no alias exists", () => {
+    const projected = projectManagedAssetLibraryFiles(uid, storeId, [physical({ displayName: "  " })], [intentRecord()]);
+    expect(projected[0]?.file.name).toBe("notes.txt");
+    expect(projected[0]?.managedAssetDisplayName).toBeUndefined();
+    expect(preserveManagedAssetLibraryFileRecords(projected, [{
+      ...projected[0]!, id: "legacy-stable-id", file: { ...projected[0]!.file, name: "Custom notes.txt" },
+    }])[0]).toMatchObject({ id: "legacy-stable-id", file: { name: "Custom notes.txt", source: { storagePath, downloadUrl } } });
+  });
+
   it("excludes a physical object without an eligible managedAssets intent", () => {
     expect(projectManagedAssetLibraryFiles(uid, storeId, [physical()], [])).toEqual([]);
     expect(projectManagedAssetLibraryFiles(uid, storeId, [physical()], [intentRecord({ state: "pending" })])).toEqual([]);
