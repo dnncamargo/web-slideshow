@@ -80,6 +80,11 @@ async function flush(): Promise<void> {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
 
+function setSearchValue(input: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 describe("Custom Resources Fonts", () => {
   let root: Root | undefined;
 
@@ -168,6 +173,40 @@ describe("Custom Resources Fonts", () => {
     const open = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "+ Add font");
     await act(async () => open?.click());
     expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>("button")).some((button) => button.textContent === "Close")).toBe(true);
+  });
+
+  it("filters fonts case-insensitively, shows the empty state, and clears the query on close", async () => {
+    const repository = { listFonts: vi.fn(async () => [font, secondFont]) } as unknown as CustomLibraryFontRepository;
+    const localFont: FontResource = { id: "local-font", family: "Spectral", faces: font.font.faces };
+    const rendered = renderWorkspace({ repository, fonts: [localFont] }); root = rendered.root;
+    await flush();
+    expect(rendered.container.querySelector("input[type='search'][aria-label='Search Custom Library fonts']")).toBeNull();
+
+    const open = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "+ Add font");
+    await act(async () => open?.click());
+    const close = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Close");
+    const search = rendered.container.querySelector<HTMLInputElement>("input[type='search'][aria-label='Search Custom Library fonts']");
+    expect(search?.placeholder).toBe("Search fonts…");
+    expect(close?.nextElementSibling).toBe(search);
+    expect(rendered.container.querySelectorAll("[data-custom-resource-font]")).toHaveLength(2);
+    expect(rendered.container.querySelectorAll("[data-presentation-font-row]")).toHaveLength(1);
+
+    await act(async () => { if (search) setSearchValue(search, "iNtEr"); });
+    expect(rendered.container.querySelectorAll("[data-custom-resource-font]")).toHaveLength(1);
+    expect(rendered.container.querySelector("[data-custom-resource-font]")?.textContent).toContain("Inter");
+
+    await act(async () => { if (search) setSearchValue(search, "missing"); });
+    expect(rendered.container.textContent).toContain("No fonts match your search.");
+    expect(rendered.container.textContent).not.toContain("No fonts in Custom Library.");
+
+    await act(async () => { if (search) setSearchValue(search, ""); });
+    expect(rendered.container.querySelectorAll("[data-custom-resource-font]")).toHaveLength(2);
+    await act(async () => close?.click());
+    expect(rendered.container.querySelector("input[type='search']")).toBeNull();
+    const reopen = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "+ Add font");
+    await act(async () => reopen?.click());
+    expect(rendered.container.querySelector<HTMLInputElement>("input[type='search'][aria-label='Search Custom Library fonts']")?.value).toBe("");
+    expect(rendered.container.querySelectorAll("[data-custom-resource-font]")).toHaveLength(2);
   });
 
   it("shows outcome feedback and presentation-local font rows", async () => {
